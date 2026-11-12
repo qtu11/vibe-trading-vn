@@ -102,7 +102,7 @@ trong MỘT lượt; không lặp lại lệnh gọi có tham số giống nhau"
 `source_analyst` gọi `get_stock_profile` **7 lần** cho cùng một mã và
 `read_url` 14 lần.
 
-### 2.4 Lỗi 4 — vai chết vì **vượt cửa sổ ngữ cảnh**, không phải hết giờ (nguyên nhân gốc của run hôm nay)
+### 2.4 Lỗi 3 — vai chết vì **vượt cửa sổ ngữ cảnh**, không phải hết giờ (nguyên nhân gốc của run hôm nay)
 
 Run thật hôm nay không chết vì timeout. Sự kiện cuối của `critical_reviewer`:
 
@@ -129,13 +129,13 @@ khỏi bị nén" (`pending`) cũng chặn việc gỡ đúng thứ cần gỡ.
   mạnh đủ đưa 104.887 → dưới 102.400 và vai tiếp tục chạy.
 - Sự kiện `worker_context_emergency_compaction` được phát ra để còn dấu vết.
 
-### 2.5 Lỗi 5 — parent chờ ít hơn ngân sách thật của đội (đã sửa ở vòng trước)
+### 2.5 Lỗi 4 — parent chờ ít hơn ngân sách thật của đội (đã sửa ở vòng trước)
 
 Preset cần `1200+1200+1800+1800 + 4×60 = 6240s`, nhưng parent chỉ mở 3 cửa sổ
 chờ × 1800s = 5400s → có thể hủy một run vẫn còn hợp lệ. Nay
 `review_wait_windows()` tính từ chính preset: **4 cửa sổ = 7200s**.
 
-### 2.6 Lỗi 6 — worker có thể timeout giữa chừng (đã sửa ở vòng trước)
+### 2.6 Lỗi 5 — worker có thể timeout giữa chừng (đã sửa ở vòng trước)
 
 `critical_reviewer`/`research_editor` nâng 900s → 1800s; worker theo dõi đồng
 hồ thực, nhắc gom bằng chứng ở 70%, tắt công cụ ở mốc giữ 180s cuối, và hai
@@ -154,9 +154,54 @@ không phải I/O.
 
 ---
 
-## 3. Giao diện: 5 lỗi khiến người dùng hiểu sai
+## 3. Kiểm chứng A/B trên chính dữ liệu của run đã fail
 
-### 3.1 "Đại lý 3/4" + 3 hàng "Bị Chặn" màu hổ phách (nghiêm trọng)
+Transcript thật của `critical_reviewer` được lưu tại
+`artifacts/critical_reviewer/critique/messages.json` (78 tin nhắn, 54 kết quả
+tool, 21 lượt model). Script replay dựng lại đúng prompt mỗi lượt (khôi phục
+12 tin nhắn đã bị nén từ `context-results/`) và chạy lại cơ chế nén **cũ** và
+**mới** trên cùng dữ liệu đó.
+
+### 3.1 Đường cong prompt thật
+
+```
+iter  0  provider=76.728 token   heuristic=39.132
+iter  5  provider=90.566 token   heuristic=46.459
+iter  9  provider=86.062 token   heuristic=41.240
+iter 20  provider=97.165 token   heuristic=45.863
+```
+
+Hai kết luận quan trọng:
+
+1. **Provider đếm gần gấp đôi heuristic nội bộ** (76.728 token thật so với
+   39.132 ước lượng `chars/4`). Ngân sách cứng 102.400 được so với **số
+   provider**, trong khi phần lớn cơ chế vẫn dùng heuristic → ngưỡng thực
+   tế thấp hơn nhiều so với nhìn.
+2. **Reviewer khởi đầu đã ở 76.728 token** (ngữ cảnh upstream từ
+   `source_analyst` + `domain_analyst` rất lớn) — chỉ còn ~25K token để làm
+   việc, trong khi ngưỡng nén nằm ở 83.120.
+
+### 3.2 Tái hiện đúng cái chết, và cơ cứu hộ tục
+
+```
+last model call reported      : 97.165 input tokens
+prompt after the final tools  : 104.887 estimated tokens
+hard limit                    : 102.400 tokens
+shipped behaviour             : DIES (token_limit -> whole review fails)
+emergency compaction          : 12 message(s) offloaded
+prompt after rescue           : 88.706 estimated tokens
+new behaviour                 : survives and continues the review
+```
+
+Con số **104.887** khớp **từng chữ số** với sự kiện `worker_token_limit` của
+run thật → replay là đúng. Với cơ cứu hộ tục, cùng trạng thái đó được hạ về
+88.706 token và **vai reviewer sống sót**, nên cả review không sập.
+
+---
+
+## 4. Giao diện: 5 lỗi khiến người dùng hiểu sai
+
+### 4.1 "Đại lý 3/4" + 3 hàng "Bị Chặn" màu hổ phách (nghiêm trọng)
 
 Backend khởi tạo mọi task có dependency ở trạng thái `blocked`
 (`agent/src/swarm/presets.py:281`), còn giao diện đếm `blocked` là "đã xong"
@@ -173,7 +218,7 @@ xong 75%) và **3 hàng cảnh báo** (tưởng 3 vai đã lỗi), trong khi th�
   "Bị Chặn".
 - Bộ đếm "Đại lý xong N/M" chỉ tính vai **đã hoàn thành**.
 
-### 3.2 Badge "Đang Chạy" kẹt vĩnh viễn (nghiêm trọng)
+### 4.2 Badge "Đang Chạy" kẹt vĩnh viễn (nghiêm trọng)
 
 Giao diện chỉ tin sự kiện SSE. Mất `run_completed` (queue đầy 200 event, hoặc
 reconnect vượt buffer 500) → card treo "Đang Chạy" dù run đã fail. Đường REST
@@ -184,7 +229,7 @@ sai (`!act().swarmRuns[fallback.runId]`).
 (`mergeSwarmRunRoster` + `mergeSwarmRunUsage` + trạng thái run). Server là
 nguồn sự thật: run đã xong thì card chuyển sang trạng thái kết thúc.
 
-### 3.3 Cột "ĐẦU RA" hiển thị rác ("13 web.")
+### 4.3 Cột "ĐẦU RA" hiển thị rác ("13 web.")
 
 Backend gửi `worker_text` theo **delta** từng chunk; giao diện lấy dòng cuối
 của chunk → hiển thị mảnh vỡ giữa câu. Cột này gần như vô dụng khi đang chạy.
@@ -192,7 +237,7 @@ của chunk → hiển thị mảnh vỡ giữa câu. Cột này gần như vô 
 **Đã sửa**: tích luỹ delta theo từng vai (giới hạn 4.000 ký tự) rồi hiển thị
 dòng hoàn chỉnh cuối cùng.
 
-### 3.4 Bộ đếm token của card trống suốt quá trình chạy
+### 4.4 Bộ đếm token của card trống suốt quá trình chạy
 
 Sự kiện `worker_llm_usage` (mỗi lượt LLM của worker) **bị bỏ qua hoàn toàn**;
 giao diện chỉ lấy token ở `task_completed`. Người dùng thấy token ở dòng
@@ -201,7 +246,7 @@ dưới (của agent cha) nhưng không thấy token của đội.
 **Đã sửa**: xử lý `worker_llm_usage` → cộng dồn token theo vai và tính tổng
 run, kèm nhãn nguồn token ("ước lượng"/"provider").
 
-### 3.5 Vai đã chết bị "hồi sinh"
+### 4.5 Vai đã chết bị "hồi sinh"
 
 `task_started`/`tool_call` đặt thẳng trạng thái "running" vô điều kiện → một
 sự kiện đến trễ làm vai đã fail hiện lại "Đang Chạy" (đúng triệu chứng "thấy
@@ -209,7 +254,7 @@ sự kiện đến trễ làm vai đã fail hiện lại "Đang Chạy" (đúng 
 
 **Đã sửa**: không hồi sinh vai đã ở trạng thái kết thúc (done/failed/cancelled).
 
-### 3.6 Các lỗi phụ đã sửa
+### 4.6 Các lỗi phụ đã sửa
 
 | Lỗi | Sửa |
 |---|---|
@@ -222,19 +267,20 @@ sự kiện đến trễ làm vai đã fail hiện lại "Đang Chạy" (đúng 
 
 ---
 
-## 4. Kết quả kiểm chứng
+## 5. Kết quả kiểm chứng
 
 | Bộ kiểm thử | Kết quả |
 |---|---|
-| `test_swarm*.py` + integration + required workflow | **560 passed, 7 skipped** |
+| `test_swarm*.py` + integration + required workflow | **561 passed, 7 skipped** |
 | `test_swarm_context.py` | 14 passed, 1 skipped (gồm test mới khoá hành vi nén/cứu vãn/prompt) |
 | Frontend `vitest` (toàn bộ) | **1.185 passed**; 5 lỗi `ModelRuntimeBar` **có sẵn từ trước** (đã xác nhận bằng cách stash thay đổi và chạy lại trên HEAD sạch) |
 | `npx tsc -b` | exit 0 |
 | `ruff` | sạch |
+| **Replay A/B trên transcript thật** | tái hiện **104.887 token** (khớp từng số với run thật) → bản cũ chết, bản mới cứu vãn (88.706 token) |
 
 ---
 
-## 5. Giới hạn còn lại (không được che giấu)
+## 6. Giới hạn còn lại (không được che giấu)
 
 - **Chưa chạy lại end-to-end với provider thật sau các sửa này.** Số liệu đo
   được trên run thật là của bản code **trước** khi sửa; hiệu quả của bản sửa
