@@ -36,7 +36,10 @@ describe("ModelRuntimeBar", () => {
 
     expect(screen.getByText("DeepSeek")).toBeInTheDocument();
     expect(screen.getByText("deepseek-v4-flash-202607")).toBeInTheDocument();
-    expect(screen.getByText(/Reasoning Effort: High/)).toBeInTheDocument();
+    // The label and the effort live in separate elements, so each is matched
+    // on its own text node.
+    expect(screen.getByText(/Reasoning Effort/)).toBeInTheDocument();
+    expect(screen.getByText("High")).toBeInTheDocument();
   });
 
   it("distinguishes explicit no-reasoning from the provider default", () => {
@@ -47,7 +50,8 @@ describe("ModelRuntimeBar", () => {
       />,
     );
 
-    expect(screen.getByText(/Reasoning Effort: None \(explicit\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Reasoning Effort/)).toBeInTheDocument();
+    expect(screen.getByText("None (explicit)")).toBeInTheDocument();
   });
 
   it("hides itself when the runtime identity matches the composer settings", () => {
@@ -90,7 +94,8 @@ describe("ModelRuntimeBar", () => {
 
     expect(screen.queryByText("DeepSeek")).not.toBeInTheDocument();
     expect(screen.queryByText("deepseek-v4-flash")).not.toBeInTheDocument();
-    expect(screen.getByText(/Reasoning Effort: Low/)).toBeInTheDocument();
+    expect(screen.getByText(/Reasoning Effort/)).toBeInTheDocument();
+    expect(screen.getByText("Low")).toBeInTheDocument();
   });
 
   it("labels the claude-cli xhigh level instead of falling back to the default", () => {
@@ -103,7 +108,8 @@ describe("ModelRuntimeBar", () => {
       />,
     );
 
-    expect(screen.getByText(/Reasoning Effort: Extra high/)).toBeInTheDocument();
+    expect(screen.getByText(/Reasoning Effort/)).toBeInTheDocument();
+    expect(screen.getByText("Extra high")).toBeInTheDocument();
   });
 
   it("shows the persisted historical reasoning effort instead of current settings", () => {
@@ -116,7 +122,7 @@ describe("ModelRuntimeBar", () => {
       />,
     );
 
-    expect(screen.getByText(/Reasoning Effort: High/)).toBeInTheDocument();
-    expect(screen.queryByText(/Reasoning Effort: Low/)).not.toBeInTheDocument();
+    expect(screen.getByText("High")).toBeInTheDocument();
+    expect(screen.queryByText("Low")).not.toBeInTheDocument();
   });
 });

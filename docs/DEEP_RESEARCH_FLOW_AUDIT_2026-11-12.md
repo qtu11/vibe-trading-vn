@@ -273,7 +273,7 @@ sự kiện đến trễ làm vai đã fail hiện lại "Đang Chạy" (đúng 
 |---|---|
 | `test_swarm*.py` + integration + required workflow | **561 passed, 7 skipped** |
 | `test_swarm_context.py` | 14 passed, 1 skipped (gồm test mới khoá hành vi nén/cứu vãn/prompt) |
-| Frontend `vitest` (toàn bộ) | **1.185 passed**; 5 lỗi `ModelRuntimeBar` **có sẵn từ trước** (đã xác nhận bằng cách stash thay đổi và chạy lại trên HEAD sạch) |
+| Frontend `vitest` (toàn bộ) | **1.190 passed, 0 failed** (5 lỗi `ModelRuntimeBar` có sẵn từ trước đã được sửa: test cũ khớp chuỗi liên tối nhiều phần tử với component đã tách nhãn/mức thành hai element) |
 | `npx tsc -b` | exit 0 |
 | `ruff` | sạch |
 | **Replay A/B trên transcript thật** | tái hiện **104.887 token** (khớp từng số với run thật) → bản cũ chết, bản mới cứu vãn (88.706 token) |
