@@ -12,6 +12,8 @@
     "phases": {
       "planning": "Planejamento da pesquisa",
       "planningHint": "Carregando skills, abrindo subagentes e delimitando a pergunta de pesquisa.",
+      "research": "Pesquisa aprofundada",
+      "researchHint": "Executando a equipe de pesquisa: leitura de fontes, análise, crítica e edição baseada em evidências.",
       "collection": "Coleta de dados",
       "collectionHint": "Obtendo dados de mercado, demonstrativos, notícias e fontes da web.",
       "modeling": "Análise financeira",
@@ -2019,6 +2021,7 @@
     },
     "presets": {
       "investment_committee": "Revisão do Comitê de Investimentos",
+      "deep_research_review": "Revisão de pesquisa aprofundada",
       "quant_strategy_desk": "Mesa de Estratégia Quant",
       "value_investing_committee": "Comitê de Investimento em Valor"
     }
@@ -2105,6 +2108,7 @@
     "run_research_autopilot": "Execute o piloto automático de pesquisa",
     "run_shadow_backtest": "Execute o backtest de sombra",
     "run_swarm": "Convocar a equipe",
+    "spawn_subagent": "Criar subagente",
     "save_skill": "Salvar habilidade personalizada",
     "scaffold_signal_engine": "Construir mecanismo de sinalização",
     "scan_shadow_signals": "Digitalizar sinais de sombra",

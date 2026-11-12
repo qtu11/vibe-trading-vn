@@ -12,6 +12,8 @@
     "phases": {
       "planning": "Lập kế hoạch nghiên cứu",
       "planningHint": "Nạp kỹ năng, phân công subagent và xác định câu hỏi nghiên cứu.",
+      "research": "Nghiên cứu chuyên sâu",
+      "researchHint": "Chạy đội nghiên cứu: đọc nguồn, phân tích, kiểm chứng đối chiếu và biên tập theo bằng chứng.",
       "collection": "Thu thập dữ liệu",
       "collectionHint": "Lấy dữ liệu thị trường, báo cáo, tin tức và nguồn web.",
       "modeling": "Phân tích tài chính",
@@ -1887,7 +1889,7 @@
     "expiresAt": "Hết hạn {{time}}"
   },
   "swarmStatus": {
-    "agents": "Đại lý {{done}}/{{total}}",
+    "agents": "Đại lý xong {{done}}/{{total}}",
     "layer": "Vòng {{current}} của {{total}}",
     "agent": "Đại lý",
     "status": "Trạng thái",
@@ -2014,11 +2016,12 @@
       "unknown": "Không xác định"
     },
     "elapsed": {
-      "seconds": "{{value}}",
-      "minutesSeconds": "{{minutes}}m {{seconds}}"
+      "seconds": "{{value}}s",
+      "minutesSeconds": "{{minutes}}m {{seconds}}s"
     },
     "presets": {
       "investment_committee": "Ủy ban Đầu tư xét duyệt",
+      "deep_research_review": "Rà soát nghiên cứu chuyên sâu",
       "quant_strategy_desk": "Bàn chiến lược định lượng",
       "value_investing_committee": "Ủy ban đầu tư giá trị"
     }
@@ -2105,6 +2108,7 @@
     "run_research_autopilot": "Chạy nghiên cứu tự động",
     "run_shadow_backtest": "Chạy backtest bóng",
     "run_swarm": "Triệu tập đội",
+    "spawn_subagent": "Triệu tập tiểu đại lý",
     "save_skill": "Lưu kỹ năng tùy chỉnh",
     "scaffold_signal_engine": "Xây dựng công cụ tín hiệu",
     "scan_shadow_signals": "Quét tín hiệu bóng",

@@ -16,6 +16,50 @@ from src.tools.redaction import redact_tool_result
 
 logger = logging.getLogger(__name__)
 _OFFLOADED = "[Worker context result saved: "
+_OFFLOADED_FILE = "[Worker context file saved: "
+
+#: Fraction of the compaction trigger that a compaction pass must reach.
+#:
+#: Compacting exactly onto the trigger threshold makes the very next iteration
+#: cross it again: every crossing rewrites the message prefix, which
+#: invalidates the provider's prompt cache and forces a full re-prefill on the
+#: next model call. Measured on a live TCB review run, the worker offloaded
+#: on 7 of 8 consecutive iterations and the re-prefills cost about 30% of the
+#: role's wall clock. Leaving headroom amortizes one rewrite over many
+#: iterations instead of paying for one every iteration.
+COMPACT_HEADROOM = 0.6
+
+#: Target for an emergency compaction, as a fraction of the hard prompt limit.
+#:
+#: A worker whose prompt outgrew the window between two normal compaction
+#: passes used to fail outright with `token_limit`. Measured on a live TCB
+#: review, the critical reviewer died this way at 104,887 prompt tokens
+#: against a 102,400 limit: its whole task was lost to a size check.
+EMERGENCY_HEADROOM = 0.5
+
+
+def _result_marker(paths: list[str]) -> str:
+    """Marker for an offloaded tool result the model may still need."""
+    return (
+        f'{_OFFLOADED}{json.dumps(paths)}] This result was returned earlier, not missing. '
+        'Use read_file on these parts in order to recover it; do not refetch external '
+        'data just because its earlier result was moved out of context.'
+    )
+
+
+def _file_marker(paths: list[str]) -> str:
+    """Marker for an offloaded file read.
+
+    A file read is the recovery path for an earlier offload. Telling the model
+    to read the recovered file again would restart the cycle
+    offload -> read -> offload, so this marker states that the content was
+    already read and asks for a re-read only when the analysis still needs it.
+    """
+    return (
+        f'{_OFFLOADED_FILE}{json.dumps(paths)}] This file was read earlier; its text is no '
+        'longer in context. Re-read the file only if your analysis still needs it — do not '
+        'read it back just to restore context.'
+    )
 
 
 class WorkerContext:
@@ -55,29 +99,56 @@ class WorkerContext:
                            tool_schema_tokens=estimate_tokens(tools or []))
         self.pending.clear()
 
-    def compact(self, messages: list[dict], tools: list[dict] | None) -> list[dict[str, Any]]:
+    def compact(
+        self,
+        messages: list[dict],
+        tools: list[dict] | None,
+        *,
+        target_tokens: int | None = None,
+        include_pending: bool = False,
+    ) -> list[dict[str, Any]]:
         """Offload only old results needed to get below the pressure threshold.
 
         Args:
             messages: Mutable current worker conversation.
             tools: Exact schemas for the next model request.
+            target_tokens: Explicit target for an emergency pass. When given,
+                the pass runs even if the prompt is under the normal trigger —
+                used when the prompt outgrew the window between two passes.
+            include_pending: Allow offloading results no model request has
+                carried yet. Only an emergency pass may do this: the fresh
+                batch is normally protected, but a prompt over the hard limit
+                has to give something up or the whole task is lost.
 
         Returns:
             Receipts for results successfully saved to disk. An unavailable
             reader or failed write leaves the original result in context.
         """
         budget = self.budget(messages, tools)
-        target = min(budget.micro_at, budget.total)
-        if not self.can_read_files or self.tokens(messages, tools) <= target:
+        trigger = min(budget.micro_at, budget.total)
+        if not self.can_read_files:
             return []
+        if target_tokens is None:
+            if self.tokens(messages, tools) <= trigger:
+                return []
+            # Leave headroom below the trigger instead of stopping exactly on
+            # it: stopping on the threshold makes the next iteration cross it
+            # again, and each crossing rewrites the message prefix — which
+            # invalidates the provider's prompt cache and costs a full
+            # re-prefill next call.
+            target = max(1, int(trigger * COMPACT_HEADROOM))
+        else:
+            target = max(1, int(target_tokens))
         receipts = []
         for message in messages:
             if self.tokens(messages, tools) <= target:
                 break
             content = message.get('content')
             call_id = message.get('tool_call_id')
-            if (message.get('role') != 'tool' or call_id in self.pending
-                    or not isinstance(content, str) or content.startswith(_OFFLOADED)):
+            if (message.get('role') != 'tool'
+                    or (call_id in self.pending and not include_pending)
+                    or not isinstance(content, str) or content.startswith(_OFFLOADED)
+                    or content.startswith(_OFFLOADED_FILE)):
                 continue
             digest = hashlib.sha256(content.encode()).hexdigest()
             if len(content) < TOOL_RESULT_LIMIT // 10:
@@ -88,9 +159,8 @@ class WorkerContext:
                 logger.warning('Could not preserve worker context result', exc_info=True)
                 continue
             marker = (
-                f'{_OFFLOADED}{json.dumps(paths)}] This result was returned earlier, not missing. '
-                'Use read_file on these parts in order to recover it; do not refetch external '
-                'data just because its earlier result was moved out of context.'
+                _file_marker(paths) if message.get('name') == 'read_file'
+                else _result_marker(paths)
             )
             if len(content) <= len(marker):
                 continue

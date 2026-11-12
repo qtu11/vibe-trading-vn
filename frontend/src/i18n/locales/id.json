@@ -12,6 +12,8 @@
     "phases": {
       "planning": "Perencanaan riset",
       "planningHint": "Memuat skill, menjalankan subagen, dan merumuskan pertanyaan riset.",
+      "research": "Riset mendalam",
+      "researchHint": "Tim riset berjalan: baca sumber, analisis, kritik, dan sunting berbasis bukti.",
       "collection": "Pengumpulan data",
       "collectionHint": "Mengambil data pasar, laporan, berita, dan sumber web.",
       "modeling": "Analisis keuangan",
@@ -2019,6 +2021,7 @@
     },
     "presets": {
       "investment_committee": "Tinjauan Komite Investasi",
+      "deep_research_review": "Tinjauan riset mendalam",
       "quant_strategy_desk": "Desk Strategi Quant",
       "value_investing_committee": "Komite Value Investing"
     }
@@ -2105,6 +2108,7 @@
     "run_research_autopilot": "Jalankan autopilot riset",
     "run_shadow_backtest": "Jalankan shadow backtest",
     "run_swarm": "Kumpulkan tim",
+    "spawn_subagent": "Buat subagen",
     "save_skill": "Simpan skill kustom",
     "scaffold_signal_engine": "Bangun engine sinyal",
     "scan_shadow_signals": "Pindai sinyal shadow",

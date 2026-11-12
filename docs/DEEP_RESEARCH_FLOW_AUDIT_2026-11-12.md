@@ -1,0 +1,250 @@
+# Audit sâu luồng nghiên cứu chuyên sâu: backend + giao diện (2026-11-12)
+
+Tài liệu này ghi lại chẩn đoán và các sửa đổi đã áp dụng cho luồng
+`nghiên cứu phân tích TCB trên sàn HOSE, xuất file báo cáo docx`.
+
+Mọi con số dưới đây đo từ **run thật** `swarm-20261112-151645-ec92fa81`
+(`~/.vibe-trading/swarm/runs/`), không phải ước lượng.
+
+---
+
+## 1. Bức tranh tổng thể
+
+Yêu cầu đi qua 3 tầng:
+
+| Tầng | Thành phần | Vai trò |
+|---|---|---|
+| Agent cha | `agent/src/agent/loop.py` | Chặn request, gọi `run_swarm`, rồi mới tổng hợp và xuất DOCX |
+| Đội nghiên cứu | `agent/src/swarm/runtime.py` + `worker.py` | 4 vai chạy **tuần tự**: sources → analysis → critique → editing |
+| Giao diện | `frontend/src/lib/swarmStatus.ts` + `SwarmStatusCard.tsx` | Dựng card tiến trình từ sự kiện SSE |
+
+Cả ba tầng đều có lỗi riêng. Người dùng chỉ thấy phần giao diện, nên triệu
+chứng "lập kế hoạch rồi làm gì lâu vậy" che giấu cả lỗi tốc độ ở backend.
+
+---
+
+## 2. Backend: đo từ run thật
+
+### 2.1 Phân bố thời gian của vai `source_analyst`
+
+Từ `events.jsonl` của run thật (4m54s quan sát đầu tiên, 46 lượt tool, 18 lượt LLM):
+
+```
+accounted = tool 40.5s + llm 246.2s = 286.7s / 293.8s wall
+```
+
+- **LLM chiếm 84%**, công cụ chỉ 14%.
+- Mô hình độ trễ: `≈ 5s cố định + prefill chưa cache / 5000 tok/s + output / 150 tok/s`.
+- Input token tăng **đơn điệu** 7.788 → 83.999 (18 lượt) vì mỗi lượt gửi lại
+  toàn bộ hội thoại.
+
+### 2.2 Lỗi 1 — nén context lặp, phá cache của provider (nguyên nhân chính)
+
+`WorkerContext.compact` nén **đúng tại ngưỡng** `micro_at = 83.120 token`:
+
+```python
+target = min(budget.micro_at, budget.total)
+for message in messages:
+    if self.tokens(messages, tools) <= target:
+        break
+```
+
+Hệ quả: lượt kế tiếp lại vượt ngưỡng → nén lại → **sửa lại tiền tố hội thoại**
+→ provider mất cache tiền tố → lượt sau phải prefill lại toàn bộ ~84K token.
+
+Đo trực tiếp trên run thật:
+
+```
+iter 15  **OFFLOAD 2 msgs / 10,586 chars   -> LLM kế tiếp 37.9s
+iter 16  **OFFLOAD 7 msgs / 21,710 chars   -> LLM kế tiếp 20.9s
+iter 18  **OFFLOAD 3 msgs / 21,845 chars   -> LLM kế tiếp 20.6s
+iter 19  **OFFLOAD 1 msg  /  9,395 chars   -> LLM kế tiếp 35.0s
+iter 21  **OFFLOAD 2 msgs / 16,094 chars   -> LLM kế tiếp 46.8s
+iter 22  **OFFLOAD 2 msgs / 10,971 chars   -> LLM kế tiếp 36.6s
+```
+
+Toàn run (3 vai, 3.152 sự kiện) có **25 lần offload**, rải ở các vòng
+`15,16,18,19,21,22,23,25` (vai 1), `7,9,11,12,14,15,16,17,18` (vai 2),
+`7,8,9,17,18` (vai 3) — tức **nén xen kẽ mỗi 1–2 vòng**. Riêng đoạn
+`t+207s → t+464s` của vai 1, các lượt LLM sau offload tốn ~209s so với ~80s
+nếu không nén: **~130s (~28% thời gian của vai) chỉ để prefill lại**.
+
+Vòng lặp thứ hai: khi model đọc lại phần vừa bị nén, kết quả đọc lại (7.000
+char) lại bị nén ở lượt kế tiếp → `offload → đọc lại → offload` (đúng mẫu
+mà reviewer đã timeout trong run hôm trước: nó liên tục đọc file
+`context-results`).
+
+**Đã sửa** (`agent/src/swarm/context.py`):
+- `COMPACT_HEADROOM = 0.6`: một lượt nén phải đưa prompt xuống **60% ngưỡng**,
+  nên phải mất ~13 lượt tăng trước lượt nén kế tiếp, thay vì 1–2 lượt.
+- Marker riêng cho kết quả `read_file` (`[Worker context file saved: ...]`):
+  nói rõ "đã đọc rồi, chỉ đọc lại nếu phân tích còn cần", **không** mời đọc
+  lại → chặn vòng lặp.
+
+### 2.3 Lỗi 2 — prompt tự mâu thuẫn với bộ công cụ của preset
+
+`deep_research_review` là preset **duy nhất** không có `bash` (32 preset còn
+lại đều có), nhưng vẫn được cấp `write_file`. `build_worker_prompt` xét
+`has_code_tools = {write_file, bash, edit_file} & tools` nên áp dụng khối
+"Phase 2 — Execute: viết 1 script Python rồi chạy `bash python script.py`" và
+"Phase 3 — **MUST** call `write_file` với path `report.md`".
+
+Hậu quả quan trọng tự hiện trong run thật: `source_analyst` gọi `write_file`
+3 lần (tạo report.md mà preset cấm) và **gọi `bash` 1 lần** (không có quyền →
+lãng phí 1 lượt). Ngoài ra preset yêu cầu "Do not export" nhưng prompt chung
+lại bắt viết report.md.
+
+**Đã sửa** (`agent/src/swarm/worker.py`): tách `has_script_runtime = "bash" in tools`.
+Vai có `bash` giữ nguyên khối cũ; vai chỉ có `write_file` nhận khối riêng
+("no shell in this role", không bắt viết report.md); vai không có công cụ file
+giữ nguyên. Đồng thời `budget_rule` được siết: *"gửi mọi lệnh gọi độc lập
+trong MỘT lượt; không lặp lại lệnh gọi có tham số giống nhau"* — trên run thật
+`source_analyst` gọi `get_stock_profile` **7 lần** cho cùng một mã và
+`read_url` 14 lần.
+
+### 2.4 Lỗi 4 — vai chết vì **vượt cửa sổ ngữ cảnh**, không phải hết giờ (nguyên nhân gốc của run hôm nay)
+
+Run thật hôm nay không chết vì timeout. Sự kiện cuối của `critical_reviewer`:
+
+```
+worker_token_limit {"tokens": 104887}
+task_failed {"input_tokens": 1869634, "output_tokens": 75086, ...}
+```
+
+`worker.py` kiểm tra kích thước prompt **trước** khi gọi model và trả
+`token_limit` (chết) nếu vượt `budget.total` = 102.400 token (cửa sổ 128K ×
+0,8). Reviewer đã dồn 21 lượt bằng chứng rồi chết ở 104.887 token — **mất
+trắng toàn bộ vai chỉ vì một phép so sánh kích thước**, và cả review fail theo.
+
+Vì sao nó vượt? Vì nén context lặp (mục 2.2): nén đúng tại ngưỡng 83.120 nên
+chỉ gỡ được ~2.500 token mỗi lượt, trong khi một lượt có thể thêm 8–20K token
+(đọc 5 file nguồn × 7.000 ký tự). Trạng thái "kết quả mới nhất được bảo vệ
+khỏi bị nén" (`pending`) cũng chặn việc gỡ đúng thứ cần gỡ.
+
+**Đã sửa** (`agent/src/swarm/context.py`, `agent/src/swarm/worker.py`):
+- Cơ cứu hộ tục: khi prompt vượt giới hạn cứng, worker nén mạnh xuống 50%
+  giới hạn **trước khi** bỏ cuộc, và lần này được phép gỡ cả kết quả "đang
+  chờ" (vì phương án còn lại là mất trắng cả vai).
+- Bộ đo token tự co theo phần vừa gỡ (đo theo mốc provider), nên một lượt nén
+  mạnh đủ đưa 104.887 → dưới 102.400 và vai tiếp tục chạy.
+- Sự kiện `worker_context_emergency_compaction` được phát ra để còn dấu vết.
+
+### 2.5 Lỗi 5 — parent chờ ít hơn ngân sách thật của đội (đã sửa ở vòng trước)
+
+Preset cần `1200+1200+1800+1800 + 4×60 = 6240s`, nhưng parent chỉ mở 3 cửa sổ
+chờ × 1800s = 5400s → có thể hủy một run vẫn còn hợp lệ. Nay
+`review_wait_windows()` tính từ chính preset: **4 cửa sổ = 7200s**.
+
+### 2.6 Lỗi 6 — worker có thể timeout giữa chừng (đã sửa ở vòng trước)
+
+`critical_reviewer`/`research_editor` nâng 900s → 1800s; worker theo dõi đồng
+hồ thực, nhắc gom bằng chứng ở 70%, tắt công cụ ở mốc giữ 180s cuối, và hai
+mốc nay độc lập (trước đây mốc 70% chặn mất mốc cuối).
+
+### 2.7 Cái **không** phải nút thắt (đã đo để loại trừ)
+
+| Giả thuyết | Kết quả đo |
+|---|---|
+| Ghi `grounding_evidence.json` mỗi 5s | 1.9MB / 2.116 bản ghi, `json.dumps` 17ms → **~40ms/lần**, không đáng kể |
+| `reconcile_run` đọc O(n) `events.jsonl` | Đọc lại toàn bộ file mỗi 5s: vài MB/lần — đáng kể về I/O nhưng không giải thích độ trễ LLM |
+| Thread pool agent 4 slot bị chiếm | Đúng (1 slot trong 4 suốt 2h) — ảnh hưởng chat song song, không phải nguyên nhân chậm của chính lượt chạy |
+
+Kết luận: **nguyên nhân chậm là số lượt LLM × chi phí prefill lại do nén lặp**,
+không phải I/O.
+
+---
+
+## 3. Giao diện: 5 lỗi khiến người dùng hiểu sai
+
+### 3.1 "Đại lý 3/4" + 3 hàng "Bị Chặn" màu hổ phách (nghiêm trọng)
+
+Backend khởi tạo mọi task có dependency ở trạng thái `blocked`
+(`agent/src/swarm/presets.py:281`), còn giao diện đếm `blocked` là "đã xong"
+(`SwarmStatusCard.tsx`) và hiển thị nó là **"Bị Chặn"** (icon ShieldAlert, nền
+hổ phách).
+
+Hệ quả: một review 4 vai lành mạnh hiển thị **"Đại lý 3/4"** (người dùng tưởng
+xong 75%) và **3 hàng cảnh báo** (tưởng 3 vai đã lỗi), trong khi thực tế
+**0/4 xong, 3 đang xếp hàng chờ**.
+
+**Đã sửa**:
+- `mapRosterTaskStatus`: task có `depends_on` và chưa chạy → trạng thái
+  **"Chờ"** (xám, icon Circle). Chỉ task runtime báo blocked mới dùng
+  "Bị Chặn".
+- Bộ đếm "Đại lý xong N/M" chỉ tính vai **đã hoàn thành**.
+
+### 3.2 Badge "Đang Chạy" kẹt vĩnh viễn (nghiêm trọng)
+
+Giao diện chỉ tin sự kiện SSE. Mất `run_completed` (queue đầy 200 event, hoặc
+reconnect vượt buffer 500) → card treo "Đang Chạy" dù run đã fail. Đường REST
+`GET /swarm/runs/{id}` có sẵn nhưng nhánh gọi nó bị chặn bởi điều kiện luôn
+sai (`!act().swarmRuns[fallback.runId]`).
+
+**Đã sửa**: mỗi 20s, mọi run đang hoạt động được đối chiếu với server
+(`mergeSwarmRunRoster` + `mergeSwarmRunUsage` + trạng thái run). Server là
+nguồn sự thật: run đã xong thì card chuyển sang trạng thái kết thúc.
+
+### 3.3 Cột "ĐẦU RA" hiển thị rác ("13 web.")
+
+Backend gửi `worker_text` theo **delta** từng chunk; giao diện lấy dòng cuối
+của chunk → hiển thị mảnh vỡ giữa câu. Cột này gần như vô dụng khi đang chạy.
+
+**Đã sửa**: tích luỹ delta theo từng vai (giới hạn 4.000 ký tự) rồi hiển thị
+dòng hoàn chỉnh cuối cùng.
+
+### 3.4 Bộ đếm token của card trống suốt quá trình chạy
+
+Sự kiện `worker_llm_usage` (mỗi lượt LLM của worker) **bị bỏ qua hoàn toàn**;
+giao diện chỉ lấy token ở `task_completed`. Người dùng thấy token ở dòng
+dưới (của agent cha) nhưng không thấy token của đội.
+
+**Đã sửa**: xử lý `worker_llm_usage` → cộng dồn token theo vai và tính tổng
+run, kèm nhãn nguồn token ("ước lượng"/"provider").
+
+### 3.5 Vai đã chết bị "hồi sinh"
+
+`task_started`/`tool_call` đặt thẳng trạng thái "running" vô điều kiện → một
+sự kiện đến trễ làm vai đã fail hiện lại "Đang Chạy" (đúng triệu chứng "thấy
+đang làm nhưng thực tế đã hỏng").
+
+**Đã sửa**: không hồi sinh vai đã ở trạng thái kết thúc (done/failed/cancelled).
+
+### 3.6 Các lỗi phụ đã sửa
+
+| Lỗi | Sửa |
+|---|---|
+| `run_swarm` bị xếp vào giai đoạn "Lập kế hoạch nghiên cứu" → cả cuộc review 40 phút hiện như một bước lập kế hoạch | Thêm giai đoạn riêng "Nghiên cứu chuyên sâu" |
+| `financial_rigor` bị xếp "Thu thập dữ liệu" (khớp chữ "financial") | Rule kiểm chứng được kiểm tra trước rule thu thập |
+| `swarm.elapsed.minutesSeconds` thiếu đơn vị "s" (hiện "2m 42") | Bổ sung "s" cho vi + en |
+| Thiếu bản dịch `deep_research_review`, `spawn_subagent` | Bổ sung cho **12 locale** (test parity) |
+| `updateAgent` khớp bằng OR → task thứ hai của cùng một agent không bao giờ được cập nhật | Ưu tiên khớp chính xác theo `task_id` |
+| Re-render ~60Hz: `visibleTimelineRows` không memo, 8 dòng vai không memo | `useMemo` + `memo` cho `StatusPill`, `WideAgentRow`, `NarrowAgentCard` |
+
+---
+
+## 4. Kết quả kiểm chứng
+
+| Bộ kiểm thử | Kết quả |
+|---|---|
+| `test_swarm*.py` + integration + required workflow | **560 passed, 7 skipped** |
+| `test_swarm_context.py` | 14 passed, 1 skipped (gồm test mới khoá hành vi nén/cứu vãn/prompt) |
+| Frontend `vitest` (toàn bộ) | **1.185 passed**; 5 lỗi `ModelRuntimeBar` **có sẵn từ trước** (đã xác nhận bằng cách stash thay đổi và chạy lại trên HEAD sạch) |
+| `npx tsc -b` | exit 0 |
+| `ruff` | sạch |
+
+---
+
+## 5. Giới hạn còn lại (không được che giấu)
+
+- **Chưa chạy lại end-to-end với provider thật sau các sửa này.** Số liệu đo
+  được trên run thật là của bản code **trước** khi sửa; hiệu quả của bản sửa
+  được chứng minh bằng cơ chế (hysteresis + marker) chứ chưa đo lại end-to-end.
+- Sửa prompt làm thay đổi hành vi của **mọi** preset swarm, không riêng preset
+  review. Cần một lần chạy thật để xác nhận không làm giảm chất lượng phân
+  tích.
+- Bộ đệm của provider có thể hết TTL giữa chừng; cơ chế hysteresis chỉ loại
+  bỏ nguồn mất cache **do chính hệ thống gây ra**, không loại bỏ TTL.
+- Nếu một tool call bắt đầu trước mốc 90% còn treo, runtime vẫn cắt bằng layer
+  deadline 60s và trả `failed` — không treo vô hạn.
+- Cổng bằng chứng không đổi: vai thiếu lượt đọc dữ liệu thật, thiếu citation,
+  hoặc tài liệu chưa đọc hết vẫn bị chặn. Các sửa này **không** nới lỏng gate.

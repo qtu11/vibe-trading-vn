@@ -100,7 +100,10 @@ describe("SwarmStatusCard", () => {
   it("keeps determinate counts when real totals are available", () => {
     const html = renderToStaticMarkup(<SwarmStatusCard status={makeStatus()} />);
 
-    expect(html).toContain("3/6 agents");
+    // Only one agent actually finished. Counting failed, blocked and
+    // retrying agents as progress made a queued four-stage review read
+    // "3/6 agents" while nothing had completed.
+    expect(html).toContain("1/6 agents done");
     expect(html).toContain("Round 1 of 2");
     expect(html).toContain('data-layer-state="determinate"');
     expect(html).toContain('role="progressbar"');
@@ -213,5 +216,104 @@ describe("SwarmStatusCard", () => {
       preset: "demo",
       status: "completed",
     });
+  });
+
+  it("shows a queued role as waiting, not blocked", () => {
+    // The runtime starts every dependent task as `blocked`, which rendered
+    // three amber "Bị Chặn" rows for a healthy four-stage review.
+    const status = buildSwarmStatusFromStarted({
+      run_id: "r-queue",
+      preset: "deep_research_review",
+      status: "running",
+      agents: [{ id: "source_analyst", role: "Source analyst" }],
+      tasks: [
+        { id: "sources", agent_id: "source_analyst", status: "pending", depends_on: [] },
+        { id: "analysis", agent_id: "source_analyst", status: "blocked", depends_on: ["sources"] },
+      ],
+    })!;
+
+    expect(status.agents[1].status).toBe("waiting");
+  });
+
+  it("never revives an agent that already failed", () => {
+    const initial = buildSwarmStatusFromStarted({
+      run_id: "r-dead",
+      preset: "demo_team",
+      status: "running",
+      agents: [{ id: "analyst", role: "Analyst" }],
+      tasks: [{ id: "task-1", agent_id: "analyst", status: "pending" }],
+    })!;
+    const failed = applySwarmEvent(initial, {
+      type: "task_failed",
+      agent_id: "analyst",
+      task_id: "task-1",
+      data: { error: "boom" },
+      timestamp: "2026-06-07T12:00:00Z",
+    });
+    const late = applySwarmEvent(failed, {
+      type: "tool_call",
+      agent_id: "analyst",
+      task_id: "task-1",
+      data: { tool: "read_url", iteration: 3 },
+      timestamp: "2026-06-07T12:00:02Z",
+    });
+
+    expect(late.agents[0].status).toBe("failed");
+  });
+
+  it("rebuilds the agent's last output line from streamed deltas", () => {
+    const initial = buildSwarmStatusFromStarted({
+      run_id: "r-text",
+      preset: "demo_team",
+      status: "running",
+      agents: [{ id: "analyst", role: "Analyst" }],
+      tasks: [{ id: "task-1", agent_id: "analyst", status: "pending" }],
+    })!;
+    const first = applySwarmEvent(initial, {
+      type: "worker_text",
+      agent_id: "analyst",
+      task_id: "task-1",
+      data: { content: "Đang đọc " },
+      timestamp: "2026-06-07T12:00:00Z",
+    });
+    const second = applySwarmEvent(first, {
+      type: "worker_text",
+      agent_id: "analyst",
+      task_id: "task-1",
+      data: { content: "13 trang web." },
+      timestamp: "2026-06-07T12:00:01Z",
+    });
+
+    expect(second.agents[0].lastText).toBe("Đang đọc 13 trang web.");
+  });
+
+  it("shows live token usage while a worker is still running", () => {
+    const initial = buildSwarmStatusFromStarted({
+      run_id: "r-usage",
+      preset: "demo_team",
+      status: "running",
+      agents: [{ id: "analyst", role: "Analyst" }],
+      tasks: [{ id: "task-1", agent_id: "analyst", status: "pending" }],
+    })!;
+    const used = applySwarmEvent(initial, {
+      type: "worker_llm_usage",
+      agent_id: "analyst",
+      task_id: "task-1",
+      data: {
+        usage: {
+          input_tokens: 1000,
+          output_tokens: 200,
+          total_tokens: 1200,
+          input_token_details: { cache_read: 100, cache_creation: 0 },
+          token_source: "provider",
+        },
+      },
+      timestamp: "2026-06-07T12:00:00Z",
+    });
+
+    expect(used.agents[0].input_tokens).toBe(1000);
+    expect(used.total_input_tokens).toBe(1000);
+    expect(used.total_output_tokens).toBe(200);
+    expect(used.token_source).toBe("provider");
   });
 });

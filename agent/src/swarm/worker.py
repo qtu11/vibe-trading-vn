@@ -34,7 +34,7 @@ from src.swarm.models import (
     SwarmTask,
     WorkerResult,
 )
-from src.swarm.context import WorkerContext
+from src.swarm.context import EMERGENCY_HEADROOM, WorkerContext
 from src.swarm.budget import SwarmBudgetExceeded, SwarmCallBudget
 from src.swarm.observations import current_observations, NON_EVIDENCE_TOOLS
 from src.tools import build_swarm_registry
@@ -401,13 +401,21 @@ def build_worker_prompt(
     # paragraphs in under markdown decoration instead of leading with it
     # as their own role instructions require.
     has_code_tools = bool({"write_file", "bash", "edit_file"} & set(agent_spec.tools or []))
+    # A role that can write files but cannot execute them must not be told to
+    # write a script and run it with bash: `deep_research_review` grants
+    # write_file but no shell, so the analyst was told to run `bash python
+    # script.py` (impossible) and to produce report.md (which that preset
+    # forbids). Both instructions cost wasted iterations.
+    has_script_runtime = "bash" in (agent_spec.tools or [])
     iteration_budget = agent_spec.max_iterations or _default_max_iterations()
     budget_rule = (
         f"You have at most {iteration_budget} model iterations. Each iteration can "
-        "request multiple independent tools. Reuse available results and finish "
-        "once the requested deliverable is complete.\n\n"
+        "request multiple independent tools: send every call you already know you "
+        "need in ONE turn instead of one at a time. Never repeat a tool call with "
+        "identical arguments — reuse the earlier result. Finish once the requested "
+        "deliverable is complete.\n\n"
     )
-    if has_code_tools:
+    if has_script_runtime:
         prompt_parts.append(
             "## Execution Rules\n\n"
             + budget_rule +
@@ -424,6 +432,20 @@ def build_worker_prompt(
             "- The report must include specific numbers, dates, and actionable conclusions.\n"
             "- After writing report.md, output a brief 2-3 sentence summary in your text response.\n"
             "- Respond in the same language as the task prompt."
+        )
+    elif has_code_tools:
+        prompt_parts.append(
+            "## Execution Rules\n\n"
+            + budget_rule +
+            "**Plan (0 tool calls):** Before calling any tool, state your plan in 3-5 bullet points.\n\n"
+            "**Execute:** You have no shell in this role, so you cannot run scripts: do not "
+            "attempt `bash`, and do not try to execute code. Call your assigned data and "
+            "analysis tools directly and read their output. You may use `write_file` to "
+            "save intermediate notes, but only when a note is genuinely needed.\n\n"
+            "**Summarize:** Deliver your analysis directly as your plain-text response, in the "
+            "exact format your role instructions above require. Do not write a report file "
+            "unless your role instructions explicitly ask for one.\n\n"
+            "Respond in the same language as the task prompt."
         )
     else:
         prompt_parts.append(
@@ -905,6 +927,24 @@ def _run_worker_impl(
         token_estimate = worker_context.tokens(messages, tool_defs)
         token_limit = (worker_context.budget(messages, tool_defs).total
                        if _MAX_TOKEN_ESTIMATE is None else _MAX_TOKEN_ESTIMATE)
+        if token_estimate > token_limit:
+            # Emergency rescue: the prompt outgrew the window between two
+            # compaction passes. Offload harder before giving up — a worker
+            # that dies here loses the whole task, and on a live TCB review
+            # the critical reviewer was lost exactly this way (104,887 prompt
+            # tokens against a 102,400 limit) after 21 iterations of work.
+            rescued = worker_context.compact(
+                messages,
+                tool_defs,
+                target_tokens=max(1, int(token_limit * EMERGENCY_HEADROOM)),
+                include_pending=True,
+            )
+            if rescued:
+                _emit(event_callback, "worker_context_emergency_compaction",
+                      agent_id, task_id,
+                      {"iteration": iteration, "results": rescued,
+                       "tokens_before": token_estimate})
+                token_estimate = worker_context.tokens(messages, tool_defs)
         if token_estimate > token_limit:
             summary = last_assistant_content or f"Worker context too large (~{token_estimate} tokens, {iteration} iterations)"
             summary = _resolve_summary(artifact_dir, summary)

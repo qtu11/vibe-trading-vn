@@ -13,6 +13,7 @@ import type { ToolCallEntry } from "@/types/agent";
  */
 export type ExecutionPhaseId =
   | "planning"
+  | "research"
   | "collection"
   | "modeling"
   | "verification"
@@ -27,6 +28,7 @@ export interface ExecutionPhaseDefinition {
 
 export const EXECUTION_PHASES: ExecutionPhaseDefinition[] = [
   { id: "planning", labelKey: "execution.phases.planning", descriptionKey: "execution.phases.planningHint" },
+  { id: "research", labelKey: "execution.phases.research", descriptionKey: "execution.phases.researchHint" },
   { id: "collection", labelKey: "execution.phases.collection", descriptionKey: "execution.phases.collectionHint" },
   { id: "modeling", labelKey: "execution.phases.modeling", descriptionKey: "execution.phases.modelingHint" },
   { id: "verification", labelKey: "execution.phases.verification", descriptionKey: "execution.phases.verificationHint" },
@@ -35,20 +37,30 @@ export const EXECUTION_PHASES: ExecutionPhaseDefinition[] = [
 
 const PHASE_RULES: Array<{ id: ExecutionPhaseId; pattern: RegExp }> = [
   {
+    // The deep-research review team is one long blocking call. Filing it
+    // under "planning" made a 30-minute review read as a planning step, so
+    // it now has its own phase.
+    id: "research",
+    pattern: /(run_swarm|swarm_)/,
+  },
+  {
     id: "planning",
-    pattern: /(load_skill|spawn_subagent|create_task|update_task|compact|run_swarm|plan|memory)/,
+    pattern: /(load_skill|spawn_subagent|create_task|update_task|compact|memory|\bplan\b)/,
+  },
+  {
+    // Checked before collection: "financial_rigor" is a verification tool,
+    // but the collection rule used to match it on the word "financial" and
+    // filed it as data gathering.
+    id: "verification",
+    pattern: /(validate|validation|rigor|monte_carlo|bootstrap|walk_forward|stress_test|sanity_check|verify|cross_check|audit)/,
   },
   {
     id: "collection",
-    pattern: /(market_data|read_url|read_document|read_file|web_search|parallel_web_search|concurrent_scraper|screen_market|ticker|quote|candle|orderbook|funding|open_interest|filing|news|profile|screener|fred|iwencai|fund_flow|dragon|northbound|margin|block_trade|shareholder|lockup|sector|options_chain|financial|fundamentals|trading_|get_forex|fetch|search|bash)/,
+    pattern: /(market_data|read_url|read_document|read_file|web_search|parallel_web_search|concurrent_scraper|screen_market|ticker|quote|candle|orderbook|funding|open_interest|filing|news|profile|screener|fred|iwencai|fund_flow|dragon|northbound|margin|block_trade|shareholder|lockup|sector|options_chain|financial_statement|fundamentals|trading_|get_forex|vietnam_research|fetch|search|bash)/,
   },
   {
     id: "modeling",
     pattern: /(write_file|edit_file|patch|backtest|strategy|signal|scaffold|generate|code|simulate|optimi[sz]e|factor|options_payoff|portfolio)/,
-  },
-  {
-    id: "verification",
-    pattern: /(validate|validation|rigor|monte_carlo|bootstrap|walk_forward|stress_test|sanity_check|verify|cross_check|audit)/,
   },
   {
     id: "reporting",

@@ -12,6 +12,8 @@
     "phases": {
       "planning": "研究规划",
       "planningHint": "加载技能、派生子代理并界定研究问题。",
+      "research": "深度研究",
+      "researchHint": "研究团队执行中：读取来源、分析、批判性复核与基于证据的编辑。",
       "collection": "数据采集",
       "collectionHint": "获取行情、财报、新闻与网页来源。",
       "modeling": "金融分析",
@@ -2019,6 +2021,7 @@
     },
     "presets": {
       "investment_committee": "投资委员会评审",
+      "deep_research_review": "深度研究评审",
       "quant_strategy_desk": "量化策略工作台",
       "value_investing_committee": "价值投资委员会"
     }
@@ -2105,6 +2108,7 @@
     "run_research_autopilot": "运行研究自动驾驶",
     "run_shadow_backtest": "运行影子回测",
     "run_swarm": "召集分析团队",
+    "spawn_subagent": "创建子代理",
     "save_skill": "保存自定义技能",
     "scaffold_signal_engine": "构建信号引擎",
     "scan_shadow_signals": "扫描影子信号",

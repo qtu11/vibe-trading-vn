@@ -93,7 +93,10 @@ function StatusIcon({
   }
 }
 
-function StatusPill({
+// Memoized: a swarm streams events several times per second, and without it
+// every row of both the wide and narrow layouts re-rendered on each batch
+// even when that agent's own state had not changed.
+const StatusPill = memo(function StatusPill({
   agentStatus,
   animate,
   t,
@@ -116,7 +119,7 @@ function StatusPill({
       <span className="truncate">{localizeStatus(agentStatus, t)}</span>
     </span>
   );
-}
+});
 
 function agentKey(agent: SwarmAgentStatus): string {
   return agent.taskId || agent.agentId;
@@ -152,7 +155,7 @@ function AgentTokens({
   );
 }
 
-function WideAgentRow({
+const WideAgentRow = memo(function WideAgentRow({
   agent,
   isActive,
   t,
@@ -228,9 +231,9 @@ function WideAgentRow({
       </div>
     </div>
   );
-}
+});
 
-function NarrowAgentCard({
+const NarrowAgentCard = memo(function NarrowAgentCard({
   agent,
   isActive,
   t,
@@ -280,7 +283,7 @@ function NarrowAgentCard({
       </div>
     </div>
   );
-}
+});
 
 export const SwarmDashboard = memo(function SwarmDashboard({
   agents,

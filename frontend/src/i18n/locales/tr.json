@@ -12,6 +12,8 @@
     "phases": {
       "planning": "Araştırma planlaması",
       "planningHint": "Becerileri yükleme, alt ajanları başlatma ve araştırma sorusunu çerçeveleme.",
+      "research": "Derin araştırma",
+      "researchHint": "Araştırma ekibi çalışıyor: kaynak okuma, analiz, eleştiri ve kanıta dayalı düzenleme.",
       "collection": "Veri toplama",
       "collectionHint": "Piyasa verisi, finansal raporlar, haberler ve web kaynakları toplama.",
       "modeling": "Finansal analiz",
@@ -1979,6 +1981,7 @@
     },
     "presets": {
       "investment_committee": "Yatırım komitesi incelemesi",
+      "deep_research_review": "Derinlemesine araştırma incelemesi",
       "quant_strategy_desk": "Nicel strateji masası",
       "value_investing_committee": "Değer yatırımı komitesi"
     }
@@ -2065,6 +2068,7 @@
     "run_research_autopilot": "Otomatik araştırmayı çalıştır",
     "run_shadow_backtest": "Gölge testi çalıştır",
     "run_swarm": "Ekibi topla",
+    "spawn_subagent": "Alt ajan oluştur",
     "save_skill": "Özel beceriyi kaydet",
     "scaffold_signal_engine": "Sinyal motoru oluştur",
     "scan_shadow_signals": "Gölge sinyalleri tara",

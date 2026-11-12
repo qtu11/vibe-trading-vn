@@ -12,6 +12,8 @@
     "phases": {
       "planning": "برنامه‌ریزی پژوهش",
       "planningHint": "بارگذاری مهارت‌ها، راه‌اندازی زیرعامل‌ها و تعیین پرسش پژوهش.",
+      "research": "تحقیق عمیق",
+      "researchHint": "اجرای تیم تحقیق: خواندن منابع، تحلیل، نقد و ویرایش مبتنی بر شواهد.",
       "collection": "گردآوری داده",
       "collectionHint": "دریافت داده‌های بازار، گزارش‌ها، اخبار و منابع وب.",
       "modeling": "تحلیل مالی",
@@ -2019,6 +2021,7 @@
     },
     "presets": {
       "investment_committee": "بررسی کمیته سرمایه‌گذاری",
+      "deep_research_review": "بازبینی تحقیق عمیق",
       "quant_strategy_desk": "میز استراتژی کمّی",
       "value_investing_committee": "کمیته سرمایه‌گذاری ارزشی"
     }
@@ -2105,6 +2108,7 @@
     "run_research_autopilot": "اجرای اتوپایلوت پژوهش",
     "run_shadow_backtest": "اجرای بک‌تست سایه",
     "run_swarm": "تشکیل تیم",
+    "spawn_subagent": "ایجاد زیرعامل",
     "save_skill": "ذخیره مهارت سفارشی",
     "scaffold_signal_engine": "ساخت موتور سیگنال",
     "scan_shadow_signals": "اسکن سیگنال‌های سایه",

@@ -12,6 +12,8 @@
     "phases": {
       "planning": "تخطيط البحث",
       "planningHint": "تحميل المهارات وتشغيل الوكلاء الفرعيين وصياغة سؤال البحث.",
+      "research": "بحث عميق",
+      "researchHint": "تشغيل فريق البحث: قراءة المصادر والتحليل والنقد والتحرير المبني على الأدلة.",
       "collection": "جمع البيانات",
       "collectionHint": "جلب بيانات السوق والإفصاحات والأخبار ومصادر الويب.",
       "modeling": "التحليل المالي",
@@ -2019,6 +2021,7 @@
     },
     "presets": {
       "investment_committee": "مراجعة لجنة الاستثمار",
+      "deep_research_review": "مراجعة البحث العميق",
       "quant_strategy_desk": "مكتب الاستراتيجيات الكمية",
       "value_investing_committee": "لجنة الاستثمار القيمي"
     }
@@ -2105,6 +2108,7 @@
     "run_research_autopilot": "تشغيل البحث التلقائي",
     "run_shadow_backtest": "تشغيل الاختبار العكسي للظل",
     "run_swarm": "جمع الفريق",
+    "spawn_subagent": "إنشاء وكيل فرعي",
     "save_skill": "حفظ مهارة مخصصة",
     "scaffold_signal_engine": "بناء محرك الإشارات",
     "scan_shadow_signals": "مسح إشارات الظل",

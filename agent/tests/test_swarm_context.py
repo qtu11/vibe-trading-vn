@@ -8,7 +8,7 @@ import pytest
 from src.agent.tools import BaseTool, ToolRegistry
 from src.providers.chat import LLMResponse, ToolCallRequest
 from src.config.limits import truncate_tool_result
-from src.swarm.context import WorkerContext
+from src.swarm.context import COMPACT_HEADROOM, WorkerContext
 from src.swarm.models import SwarmAgentSpec, SwarmTask
 import src.swarm.worker as worker
 from src.tools.read_file_tool import ReadFileTool
@@ -87,6 +87,65 @@ def test_pressure_saves_old_results_and_keeps_the_fresh_batch(tmp_path, monkeypa
     assert messages[-1]['content'] == originals['new-1']
     assert messages[-2]['content'] == originals['new-0']
     assert context.compact(messages, []) == []
+
+
+def test_compaction_leaves_headroom_instead_of_oscillating_on_the_trigger(tmp_path, monkeypatch):
+    """Compacting exactly onto the trigger makes the next iteration cross it again.
+
+    Every crossing rewrites the message prefix, which invalidates the
+    provider's prompt cache and forces a full re-prefill on the next model
+    call. Measured on a live TCB review, the worker offloaded on 7 of 8
+    consecutive iterations and those re-prefills cost about 30% of the role's
+    wall clock, so a compaction pass must leave real headroom.
+    """
+    monkeypatch.setenv('VIBE_TRADING_ALLOWED_RUN_ROOTS', str(tmp_path))
+    context, messages = _pressured(tmp_path)
+    trigger = context.budget(messages, []).micro_at
+
+    receipts = context.compact(messages, [])
+
+    assert receipts
+    assert context.tokens(messages, []) <= trigger * COMPACT_HEADROOM
+    # A second pass right after must find nothing left to offload: the first
+    # pass already moved the prompt well below the trigger.
+    assert context.compact(messages, []) == []
+    assert context.tokens(messages, []) <= trigger * COMPACT_HEADROOM
+
+    # The next iteration's ordinary growth must not trigger another rewrite
+    # either. On the live TCB run the worker offloaded on 7 of 8 consecutive
+    # iterations, and each rewrite invalidated the provider's prompt cache.
+    messages.append({'role': 'tool', 'tool_call_id': 'new-2', 'name': 'probe',
+                     'content': 'fresh observation ' + 'z' * 2_000})
+    assert context.compact(messages, []) == []
+    # Only once the headroom is consumed again does a rewrite happen.
+    messages.append({'role': 'tool', 'tool_call_id': 'new-3', 'name': 'probe',
+                     'content': 'fresh observation ' + 'z' * 40_000})
+    assert context.compact(messages, []) != []
+
+
+def test_offloaded_file_read_does_not_invite_a_read_back_loop(tmp_path, monkeypatch):
+    """A read-back that tells the model to read the file again starts a cycle.
+
+    Offloading a file read with the ordinary "use read_file on these parts"
+    marker makes the model re-read the recovered file, whose result is then
+    offloaded again on the next pass. The file marker must state that the text
+    was already read and ask for a re-read only when the analysis needs it.
+    """
+    monkeypatch.setenv('VIBE_TRADING_ALLOWED_RUN_ROOTS', str(tmp_path))
+    context, messages = _pressured(tmp_path)
+    for message in messages[1:]:
+        message['name'] = 'read_file'
+
+    receipts = context.compact(messages, [])
+
+    assert receipts
+    offloaded = [m for m in messages if m['content'].startswith('[Worker context file saved: ')]
+    assert offloaded
+    for message in offloaded:
+        assert 'Use read_file on these parts' not in message['content']
+        assert 'was read earlier' in message['content']
+    # The ordinary marker is reserved for results that were not read back.
+    assert not any(m['content'].startswith('[Worker context result saved: ') for m in offloaded)
 
 
 @pytest.mark.parametrize('cause', ['no-reader', 'write-failure'])
@@ -172,9 +231,90 @@ def test_worker_refuses_over_budget_request_without_discarding_fresh_results(tmp
     assert json.loads(messages[-1]['content'])['observed'] == 'probe'
 
 
+def test_worker_compacts_an_over_budget_prompt_instead_of_dying(tmp_path, monkeypatch):
+    """A prompt that outgrew the window must be rescued, not fatal.
+
+    Measured on a live TCB review, the critical reviewer died at 104,887
+    prompt tokens against a 102,400 limit: 21 iterations of evidence work
+    were lost to a size check, and the whole review failed with it.
+    """
+    monkeypatch.setenv('VIBE_TRADING_ALLOWED_RUN_ROOTS', str(tmp_path))
+
+    class _BigTool(BaseTool):
+        name = 'probe'
+
+        def execute(self, **kwargs):
+            return json.dumps({'status': 'ok', 'detail': 'x' * 8_000})
+
+    registry = ToolRegistry()
+    registry.register(_BigTool())
+    registry.register(ReadFileTool())
+    calls: list = []
+    events: list = []
+
+    class Model:
+        def stream_chat(self, messages, **kwargs):
+            calls.append(copy.deepcopy(messages))
+            if len(calls) == 1:
+                return LLMResponse(
+                    tool_calls=[ToolCallRequest(id='probe-1', name='probe', arguments={})],
+                    usage_metadata={'input_tokens': 101_000, 'output_tokens': 10},
+                )
+            return LLMResponse(content='The filing evidence supports the risk assessment.')
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(worker, 'ChatLLM', lambda **kwargs: Model())
+    monkeypatch.setattr(worker, 'build_swarm_registry', lambda *args, **kwargs: registry)
+    result = worker.run_worker(
+        agent_spec=SwarmAgentSpec(
+            id='a', role='Analyst', system_prompt='Analyze.',
+            tools=['probe', 'read_file'], max_iterations=4,
+        ),
+        task=SwarmTask(id='t', agent_id='a', prompt_template='Read.'),
+        upstream_summaries={}, user_vars={}, run_dir=tmp_path,
+        event_callback=events.append,
+    )
+
+    assert result.status == 'completed', result.error
+    assert any(event.type == 'worker_context_emergency_compaction' for event in events)
+
+
 @pytest.mark.parametrize('tools', [['get_market_data'], ['write_file']])
 def test_prompt_names_actual_iteration_budget(tools):
     spec = SwarmAgentSpec(id='a', role='Analyst', system_prompt='Analyze.', tools=tools, max_iterations=7)
     prompt = worker.build_worker_prompt(spec, {}, '')
     assert 'at most 7 model iterations' in prompt
     assert 'HARD LIMIT of 20 tool calls' not in prompt
+
+
+def test_write_only_role_is_not_asked_to_run_scripts():
+    """A role with write_file but no shell must not get the script workflow.
+
+    `deep_research_review` grants write_file but no bash, so the analyst was
+    told to "write ONE focused Python script ... run it with bash" and to
+    produce report.md. Both instructions were impossible and cost wasted
+    iterations in every review.
+    """
+    spec = SwarmAgentSpec(
+        id='a', role='Analyst', system_prompt='Analyze.',
+        tools=['read_url', 'read_file', 'write_file'], max_iterations=7,
+    )
+    prompt = worker.build_worker_prompt(spec, {}, '')
+
+    assert 'run it with `bash' not in prompt
+    assert 'You MUST call `write_file` with path `report.md`' not in prompt
+    assert 'no shell in this role' in prompt
+    assert 'Never repeat a tool call with identical arguments' in prompt
+
+
+def test_script_role_keeps_the_script_workflow():
+    spec = SwarmAgentSpec(
+        id='a', role='Analyst', system_prompt='Analyze.',
+        tools=['read_url', 'write_file', 'bash'], max_iterations=7,
+    )
+    prompt = worker.build_worker_prompt(spec, {}, '')
+
+    assert 'run it with `bash' in prompt
+    assert 'You MUST call `write_file` with path `report.md`' in prompt

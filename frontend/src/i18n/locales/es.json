@@ -12,6 +12,8 @@
     "phases": {
       "planning": "Planificación de la investigación",
       "planningHint": "Carga de habilidades, creación de subagentes y delimitación de la pregunta.",
+      "research": "Investigación profunda",
+      "researchHint": "El equipo de investigación: lectura de fuentes, análisis, crítica y edición basada en evidencia.",
       "collection": "Recolección de datos",
       "collectionHint": "Obtención de datos de mercado, filings, noticias y fuentes web.",
       "modeling": "Análisis financiero",
@@ -2019,6 +2021,7 @@
     },
     "presets": {
       "investment_committee": "Comité de revisión de inversión",
+      "deep_research_review": "Revisión de investigación profunda",
       "quant_strategy_desk": "Mesa de estrategias cuantitativas",
       "value_investing_committee": "Comité de inversión en valor"
     }
@@ -2105,6 +2108,7 @@
     "run_research_autopilot": "Ejecutar autopiloto de investigación",
     "run_shadow_backtest": "Ejecutar backtest espejo",
     "run_swarm": "Convocar al equipo",
+    "spawn_subagent": "Crear subagente",
     "save_skill": "Guardar skill personalizada",
     "scaffold_signal_engine": "Construir motor de señales",
     "scan_shadow_signals": "Escanear señales espejo",

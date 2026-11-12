@@ -12,6 +12,8 @@
     "phases": {
       "planning": "Research planning",
       "planningHint": "Loading skills, spawning subagents and framing the research question.",
+      "research": "Deep research",
+      "researchHint": "Running the research team: source reading, analysis, critique and evidence-bound editing.",
       "collection": "Data collection",
       "collectionHint": "Pulling market data, filings, news and web sources.",
       "modeling": "Financial analysis",
@@ -1887,7 +1889,7 @@
     "expiresAt": "Expires {{time}}"
   },
   "swarmStatus": {
-    "agents": "{{done}}/{{total}} agents",
+    "agents": "{{done}}/{{total}} agents done",
     "layer": "Round {{current}} of {{total}}",
     "agent": "Agent",
     "status": "Status",
@@ -2019,6 +2021,7 @@
     },
     "presets": {
       "investment_committee": "Investment Committee Review",
+      "deep_research_review": "Deep research review",
       "quant_strategy_desk": "Quant Strategy Desk",
       "value_investing_committee": "Value Investing Committee"
     }
@@ -2105,6 +2108,7 @@
     "run_research_autopilot": "Run research autopilot",
     "run_shadow_backtest": "Run shadow backtest",
     "run_swarm": "Convene the team",
+    "spawn_subagent": "Spawn sub-agent",
     "save_skill": "Save custom skill",
     "scaffold_signal_engine": "Build signal engine",
     "scan_shadow_signals": "Scan shadow signals",

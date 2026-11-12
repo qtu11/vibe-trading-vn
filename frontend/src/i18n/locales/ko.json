@@ -12,6 +12,8 @@
     "phases": {
       "planning": "리서치 계획",
       "planningHint": "스킬 로드, 서브에이전트 생성, 리서치 질문 설정.",
+      "research": "딥 리서치",
+      "researchHint": "리서치 팀 실행: 소스 읽기, 분석, 비판 검토, 근거 기반 편집.",
       "collection": "데이터 수집",
       "collectionHint": "시장 데이터, 공시, 뉴스, 웹 소스 수집.",
       "modeling": "재무 분석",
@@ -2019,6 +2021,7 @@
     },
     "presets": {
       "investment_committee": "투자 위원회 리뷰",
+      "deep_research_review": "딥 리서치 리뷰",
       "quant_strategy_desk": "퀀트 전략 데스크",
       "value_investing_committee": "가치 투자 위원회"
     }
@@ -2105,6 +2108,7 @@
     "run_research_autopilot": "자동 리서치 실행",
     "run_shadow_backtest": "섀도우 백테스트 실행",
     "run_swarm": "팀 소집",
+    "spawn_subagent": "서브에이전트 생성",
     "save_skill": "사용자 스킬 저장",
     "scaffold_signal_engine": "신호 엔진 구축",
     "scan_shadow_signals": "섀도우 신호 스캔",

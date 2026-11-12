@@ -12,6 +12,8 @@
     "phases": {
       "planning": "Research-Planung",
       "planningHint": "Skills laden, Subagenten starten und die Forschungsfrage eingrenzen.",
+      "research": "Tiefenrecherche",
+      "researchHint": "Das Research-Team läuft: Quellen lesen, analysieren, prüfen und belegbasiert bearbeiten.",
       "collection": "Datenerhebung",
       "collectionHint": "Marktdaten, Filings, Nachrichten und Webquellen abrufen.",
       "modeling": "Finanzanalyse",
@@ -2019,6 +2021,7 @@
     },
     "presets": {
       "investment_committee": "Investment-Ausschuss-Review",
+      "deep_research_review": "Gründliche Recherche-Prüfung",
       "quant_strategy_desk": "Quant-Strategie-Desk",
       "value_investing_committee": "Value-Investing-Ausschuss"
     }
@@ -2105,6 +2108,7 @@
     "run_research_autopilot": "Research-Autopilot ausführen",
     "run_shadow_backtest": "Shadow-Backtest ausführen",
     "run_swarm": "Team einberufen",
+    "spawn_subagent": "Sub-Agent erstellen",
     "save_skill": "Benutzerdefinierte Skill speichern",
     "scaffold_signal_engine": "Signal-Engine erstellen",
     "scan_shadow_signals": "Shadow-Signale scannen",

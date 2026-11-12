@@ -6,6 +6,12 @@ import type {
 
 type AnyRecord = Record<string, unknown>;
 
+/**
+ * Upper bound for the per-agent text buffer used to rebuild the agent's
+ * last output line from streamed deltas.
+ */
+const MAX_TEXT_BUFFER = 4_000;
+
 function asRecord(value: unknown): AnyRecord {
   return value && typeof value === "object" ? value as AnyRecord : {};
 }
@@ -92,6 +98,11 @@ function normalizeRunStatus(value: unknown): SwarmRunStatus["status"] {
   return "unknown";
 }
 
+/** Public view of the run-status normaliser, for the REST reconcile path. */
+export function normalizeSwarmRunStatus(value: unknown): SwarmRunStatus["status"] {
+  return normalizeRunStatus(value);
+}
+
 function mapTaskStatus(value: unknown): SwarmAgentDisplayStatus {
   switch (asString(value)) {
     case "in_progress":
@@ -110,6 +121,24 @@ function mapTaskStatus(value: unknown): SwarmAgentDisplayStatus {
   }
 }
 
+/**
+ * A task whose upstream has not finished yet is queued, not blocked.
+ *
+ * The runtime initialises every dependent task as `blocked` (see
+ * `src/swarm/presets.py`), so a four-stage review showed three amber
+ * "Bị Chặn" rows and "Đại lý 3/4" while nothing had failed. Only a task the
+ * runtime actually reports as blocked may claim that status.
+ */
+function mapRosterTaskStatus(status: unknown, dependsOn: number): SwarmAgentDisplayStatus {
+  if (asString(status) === "blocked" && dependsOn > 0) return "waiting";
+  return mapTaskStatus(status);
+}
+
+/** A finished agent must never be revived by a late event. */
+function isTerminalStatus(status: SwarmAgentDisplayStatus): boolean {
+  return status === "done" || status === "failed" || status === "cancelled";
+}
+
 function eventAgentKey(event: AnyRecord): { agentId: string; taskId?: string } {
   const data = asRecord(event.data);
   return {
@@ -123,10 +152,17 @@ function updateAgent(
   selector: { agentId?: string; taskId?: string },
   update: (agent: SwarmAgentStatus) => SwarmAgentStatus,
 ): SwarmRunStatus {
-  const idx = status.agents.findIndex((agent) => (
-    (selector.taskId && agent.taskId === selector.taskId) ||
-    (selector.agentId && agent.agentId === selector.agentId)
-  ));
+  // Prefer an exact task match: one agent may own several tasks, and an
+  // agentId-only match always updated the first of them, so the other tasks
+  // of the same agent never received their own status or token counts.
+  const byTask = selector.taskId
+    ? status.agents.findIndex((agent) => agent.taskId === selector.taskId)
+    : -1;
+  const idx = byTask >= 0
+    ? byTask
+    : status.agents.findIndex((agent) => (
+      (selector.agentId && agent.agentId === selector.agentId)
+    ));
   if (idx < 0) {
     if (!selector.agentId) return status;
     return {
@@ -160,11 +196,12 @@ export function buildSwarmStatusFromStarted(data: AnyRecord): SwarmRunStatus | n
     const task = asRecord(item);
     const agentId = asString(task.agent_id);
     const meta = agentMeta.get(agentId);
+    const dependsOn = Array.isArray(task.depends_on) ? task.depends_on.length : 0;
     return {
       agentId,
       taskId: asString(task.id) || undefined,
       role: meta?.role,
-      status: mapTaskStatus(task.status),
+      status: mapRosterTaskStatus(task.status, dependsOn),
       iterations: asNumber(task.worker_iterations) ?? 0,
       lastText: asString(task.summary) || undefined,
       error: asString(task.error) || undefined,
@@ -234,7 +271,9 @@ export function applySwarmEvent(current: SwarmRunStatus, rawEvent: unknown): Swa
       ...agent,
       agentId: agent.agentId || agentId,
       taskId: agent.taskId || taskId,
-      status: "running",
+      // A late start event must not revive an agent that already finished
+      // or failed: the card would then show "running" for work that is over.
+      status: isTerminalStatus(agent.status) ? agent.status : "running",
       startedAt: eventTime ?? agent.startedAt,
     }));
   }
@@ -242,7 +281,7 @@ export function applySwarmEvent(current: SwarmRunStatus, rawEvent: unknown): Swa
   if (type === "tool_call") {
     return updateAgent(current, { agentId, taskId }, (agent) => ({
       ...agent,
-      status: "running",
+      status: isTerminalStatus(agent.status) ? agent.status : "running",
       tool: asString(data.tool, agent.tool || "?"),
       iterations: Math.max(agent.iterations ?? 0, (asNumber(data.iteration) ?? (agent.iterations ?? 0)) + 1),
     }));
@@ -270,13 +309,37 @@ export function applySwarmEvent(current: SwarmRunStatus, rawEvent: unknown): Swa
   }
 
   if (type === "worker_text") {
-    const content = asString(data.content).trim();
-    const lastLine = content.split("\n").map((line) => line.trim()).filter(Boolean).pop();
-    if (!lastLine) return current;
-    return updateAgent(current, { agentId, taskId }, (agent) => ({
+    // The backend streams deltas, not whole messages. Keeping only the last
+    // delta showed a mid-sentence fragment ("13 web.") as the agent's output,
+    // so the text is accumulated and the last complete line is displayed.
+    const content = asString(data.content);
+    if (!content) return current;
+    return updateAgent(current, { agentId, taskId }, (agent) => {
+      const buffer = `${agent.textBuffer ?? ""}${content}`.slice(-MAX_TEXT_BUFFER);
+      const lines = buffer.split("\n").map((line) => line.trim()).filter(Boolean);
+      const lastLine = lines.pop();
+      if (!lastLine) return { ...agent, textBuffer: buffer };
+      return { ...agent, textBuffer: buffer, lastText: lastLine.slice(0, 160) };
+    });
+  }
+
+  if (type === "worker_llm_usage") {
+    // Per-call usage arrives while the worker runs. Without it the card's
+    // token line stayed empty for the whole review and only filled in when
+    // the task finally completed.
+    const usage = asRecord(data.usage);
+    const details = asRecord(usage.input_token_details);
+    const withTokens = updateAgent(current, { agentId, taskId }, (agent) => ({
       ...agent,
-      lastText: lastLine.slice(0, 160),
+      input_tokens: (agent.input_tokens ?? 0) + (asNumber(usage.input_tokens) ?? 0),
+      output_tokens: (agent.output_tokens ?? 0) + (asNumber(usage.output_tokens) ?? 0),
+      cache_read_tokens: (agent.cache_read_tokens ?? 0) + (asNumber(details.cache_read) ?? 0),
+      cache_creation_tokens: (agent.cache_creation_tokens ?? 0) + (asNumber(details.cache_creation) ?? 0),
     }));
+    return recomputeRunTokenTotals({
+      ...withTokens,
+      token_source: mergeTokenSource(current.token_source, asString(usage.token_source)),
+    });
   }
 
   if (type === "task_completed" || type === "worker_completed") {

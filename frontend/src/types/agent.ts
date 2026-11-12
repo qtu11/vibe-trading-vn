@@ -26,6 +26,8 @@ export interface SwarmAgentStatus {
   iterations?: number;
   startedAt?: number;
   lastText?: string;
+  /** Accumulated streamed text for this agent (deltas arrive out of order of sentences). */
+  textBuffer?: string;
   error?: string;
   layer?: number;
   // Per-task cost telemetry from the swarm.event task_completed payload.

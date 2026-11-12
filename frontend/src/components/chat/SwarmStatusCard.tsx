@@ -178,9 +178,11 @@ function runTone(status: SwarmRunStatus["status"]): string {
 export const SwarmStatusCard = memo(function SwarmStatusCard({ status }: Props) {
   const { t: typedT } = useTranslation();
   const t = typedT as unknown as ManifestTranslation;
-  const done = status.agents.filter((agent) =>
-    ["done", "failed", "blocked", "cancelled"].includes(agent.status),
-  ).length;
+  // Only agents that actually finished their work count as progress. A task
+  // that is still queued behind its dependency, or one that failed, is not
+  // progress: counting them made a four-stage review read "Đại lý 3/4"
+  // while nothing had completed and three rows were still waiting.
+  const done = status.agents.filter((agent) => agent.status === "done").length;
   const total = status.agents.length;
   const hasAgentTotal = total > 0;
   const isActive = status.status === "pending" || status.status === "running";

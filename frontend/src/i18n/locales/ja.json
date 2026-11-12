@@ -12,6 +12,8 @@
     "phases": {
       "planning": "リサーチ計画",
       "planningHint": "スキルの読み込み、サブエージェントの展開、問いの整理。",
+      "research": "ディープリサーチ",
+      "researchHint": "リサーチチームを実行: ソースの読解、分析、検証、証拠に基づく編集。",
       "collection": "データ収集",
       "collectionHint": "市場データ・開示・ニュース・Web 情報の取得。",
       "modeling": "財務分析",
@@ -2019,6 +2021,7 @@
     },
     "presets": {
       "investment_committee": "投資委員会レビュー",
+      "deep_research_review": "ディープリサーチレビュー",
       "quant_strategy_desk": "クオンツ戦略デスク",
       "value_investing_committee": "バリュー投資委員会"
     }
@@ -2105,6 +2108,7 @@
     "run_research_autopilot": "自動リサーチを実行",
     "run_shadow_backtest": "シャドウバックテストを実行",
     "run_swarm": "チームを招集",
+    "spawn_subagent": "サブエージェントを起動",
     "save_skill": "カスタムスキルを保存",
     "scaffold_signal_engine": "シグナルエンジンを構築",
     "scan_shadow_signals": "シャドウシグナルをスキャン",

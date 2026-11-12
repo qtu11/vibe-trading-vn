@@ -53,7 +53,9 @@ import {
   buildSwarmStatusFromRunDetail,
   buildSwarmStatusFromStarted,
   buildSwarmStatusFromToolResultPreview,
+  mergeSwarmRunRoster,
   mergeSwarmRunUsage,
+  normalizeSwarmRunStatus,
 } from "@/lib/swarmStatus";
 import { buildToolTimelineMessages } from "@/pages/agentToolTimeline";
 
@@ -153,6 +155,13 @@ function isResearchPayload(value: unknown): value is ResearchArtifact {
 // (declared at module scope for helper usage is fine since t() reads from i18n singleton)
 
 const STREAM_FLUSH_INTERVAL_MS = 80;
+
+/**
+ * How often an active swarm run is reconciled against the server's own view
+ * of the run. The event stream is the fast path; this is the repair path for
+ * events that never arrived.
+ */
+const SWARM_RECONCILE_INTERVAL_MS = 20_000;
 const TIMELINE_WINDOW_SIZE = 160;
 const GOAL_KICKOFF_PREFIX = [
   "Start working on this research goal now.",
@@ -1514,6 +1523,35 @@ export function Agent() {
     return () => clearInterval(timer);
   }, [flushPendingStreamUpdate, reconnect, status, syncCompletedAttempt]);
 
+  /*
+   * The swarm card used to trust the event stream only. A dropped
+   * `run_completed` (queue overflow, reconnect past the replay buffer) left
+   * the badge on "Đang Chạy" forever while the run had already failed, and
+   * the card's token line stayed empty for the whole review. Reconciling an
+   * active run against the server's own view repairs both.
+   */
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const runs = act().swarmRuns;
+      for (const [runId, runStatus] of Object.entries(runs)) {
+        if (runStatus.status !== "pending" && runStatus.status !== "running") continue;
+        void api.getSwarmRun(runId).then((payload) => {
+          const current = act().swarmRuns[runId];
+          if (!current) return;
+          const merged = mergeSwarmRunRoster(mergeSwarmRunUsage(current, payload), payload);
+          const serverStatus = normalizeSwarmRunStatus(payload.status);
+          act().upsertSwarmStatus({
+            ...merged,
+            // The server owns the run status; a finished run must not keep
+            // showing "running" because its event never arrived.
+            status: serverStatus === "unknown" ? merged.status : serverStatus,
+          });
+        }).catch(() => undefined);
+      }
+    }, SWARM_RECONCILE_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, []);
+
   const runPrompt = useCallback(async (
     prompt: string,
     attachments: ComposerAttachment[] = [],
@@ -1873,7 +1911,12 @@ export function Agent() {
     ? visibleRowCount
     : TIMELINE_WINDOW_SIZE;
   const visibleTimelineStart = Math.max(0, timelineRows.length - visibleCountForSession);
-  const visibleTimelineRows = timelineRows.slice(visibleTimelineStart);
+  // Memoized: an unmemoized slice produced a new array on every render, so
+  // every row was reconciled again while a swarm streamed events.
+  const visibleTimelineRows = useMemo(
+    () => timelineRows.slice(visibleTimelineStart),
+    [timelineRows, visibleTimelineStart],
+  );
   const mountRowSessionRef = useRef<string | null | undefined>(undefined);
   const mountRowCountRef = useRef<number | null>(null);
   if (mountRowSessionRef.current !== sessionId) {

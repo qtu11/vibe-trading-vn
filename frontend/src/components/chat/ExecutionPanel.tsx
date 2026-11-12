@@ -10,6 +10,7 @@ import {
   Search,
   ShieldCheck,
   Terminal,
+  Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ToolProgressIndicator } from "@/components/chat/ToolProgressIndicator";
@@ -23,6 +24,7 @@ import type { ToolCallEntry } from "@/types/agent";
 
 const PHASE_ICON: Record<ExecutionPhaseId, typeof Search> = {
   planning: ClipboardList,
+  research: Users,
   collection: Database,
   modeling: Search,
   verification: ShieldCheck,
