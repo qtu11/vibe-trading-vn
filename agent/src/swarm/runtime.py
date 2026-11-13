@@ -55,6 +55,15 @@ from src.swarm.worker import agent_artifact_dir, clear_agent_artifacts, run_work
 
 logger = logging.getLogger(__name__)
 
+#: How much of an upstream role's analysis goes into the next role's prompt.
+#:
+#: A downstream role that inherits three upstream analyses starts near the
+#: window limit: on a live TCB review the editor began at ~86,000 provider
+#: tokens of 102,400 and compacted on every iteration before it died. The
+#: full text is copied into the role's workspace, so the excerpt costs no
+#: evidence.
+UPSTREAM_EXCERPT_CHARS = 12_000
+
 
 def _worker_retry_delay_ceiling_s(retry_number: int) -> float:
     """Return the capped exponential ceiling for a one-based retry number."""
@@ -1075,9 +1084,17 @@ class SwarmRuntime:
 
                 # Build upstream summaries from input_from mapping
                 upstream: dict[str, str] = {}
+                upstream_files: dict[str, str] = {}
+                task_dir = agent_artifact_dir(run_dir, agent_spec.id, tid)
                 for context_key, source_task_id in task.input_from.items():
-                    if source_task_id in task_summaries:
-                        upstream[context_key] = task_summaries[source_task_id]
+                    if source_task_id not in task_summaries:
+                        continue
+                    # An upstream that produced no text still seeds the key:
+                    # the role must see that the dependency produced nothing.
+                    upstream[context_key] = (task_summaries[source_task_id] or "")[:UPSTREAM_EXCERPT_CHARS]
+                    local = self._copy_upstream_summary(run_dir, run, source_task_id, task_dir)
+                    if local:
+                        upstream_files[context_key] = local
 
                 future = executor.submit(
                     contextvars.copy_context().run,
@@ -1085,6 +1102,7 @@ class SwarmRuntime:
                     agent_spec=agent_spec,
                     task=task,
                     upstream_summaries=upstream,
+                    upstream_files=upstream_files,
                     user_vars=run.user_vars,
                     run_dir=run_dir,
                     event_callback=_event_callback,
@@ -1143,6 +1161,36 @@ class SwarmRuntime:
 
         return results
 
+    def _copy_upstream_summary(
+        self,
+        run_dir: Path,
+        run: SwarmRun,
+        source_task_id: str,
+        dest_dir: Path,
+    ) -> str | None:
+        """Copy an upstream role's full analysis into this task's workspace.
+
+        The prompt carries an excerpt, because a downstream role that inherits
+        three upstream analyses starts near the window limit: on a live TCB
+        review the editor began at ~86,000 provider tokens of 102,400 and
+        compacted on every iteration before it died. The full text stays
+        readable in the workspace, so the excerpt costs no evidence.
+        """
+        source_task = next((task for task in run.tasks if task.id == source_task_id), None)
+        if source_task is None:
+            return None
+        source_file = agent_artifact_dir(run_dir, source_task.agent_id, source_task_id) / "summary.md"
+        if not source_file.is_file():
+            return None
+        target = dest_dir / "upstream" / f"{source_task_id}.md"
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(source_file.read_text(encoding="utf-8"), encoding="utf-8")
+        except OSError:
+            logger.warning("Could not copy upstream summary %s", source_task_id, exc_info=True)
+            return None
+        return str(target)
+
     def _run_worker_with_retries(
         self,
         agent_spec: SwarmAgentSpec,
@@ -1156,6 +1204,7 @@ class SwarmRuntime:
         grounding_block: str = "",
         cancel_event: threading.Event | None = None,
         call_budget: SwarmCallBudget | None = None,
+        upstream_files: dict[str, str] | None = None,
     ) -> WorkerResult:
         """Run a worker with automatic retry on failure.
 
@@ -1167,6 +1216,8 @@ class SwarmRuntime:
             agent_spec: Agent role specification.
             task: The task to execute.
             upstream_summaries: Summaries from upstream tasks.
+            upstream_files: Workspace copy of each upstream summary, so a role
+                that only receives an excerpt can still read the full text.
             user_vars: User-provided template variables.
             run_dir: Run directory path.
             event_callback: Optional event callback.
@@ -1246,6 +1297,7 @@ class SwarmRuntime:
                 agent_spec=agent_spec,
                 task=task,
                 upstream_summaries=upstream_summaries,
+                upstream_files=upstream_files or {},
                 user_vars=user_vars,
                 run_dir=run_dir,
                 event_callback=event_callback,

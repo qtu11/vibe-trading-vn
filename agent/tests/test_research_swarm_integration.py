@@ -130,3 +130,10 @@ def test_real_research_team_reads_shared_sources_and_resumes_one_run(tmp_path, m
     assert result["research_workflow"]["review_run_id"] == started[0]
     assert source_ids == [["S1"]] * 4
     assert [row.url for row in loop._grounding.sources] == ["https://issuer.example/filing"]
+
+    # The editor inherits three upstream analyses. It must receive an excerpt
+    # plus a readable copy of each full analysis, or it starts at the window
+    # limit and compacts on every iteration.
+    upstream = sorted(tmp_path.glob("swarm/swarm-*/artifacts/research_editor/editing/upstream/*.md"))
+    assert upstream, "the editor must get the upstream analyses in its workspace"
+    assert any(path.read_text(encoding="utf-8").strip() for path in upstream)

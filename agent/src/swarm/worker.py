@@ -289,6 +289,7 @@ def build_worker_prompt(
     upstream_summaries: dict[str, str],
     skill_descriptions: str,
     grounding_block: str = "",
+    upstream_files: dict[str, str] | None = None,
 ) -> str:
     """Build the worker's system prompt with role, upstream context, and skills.
 
@@ -296,6 +297,8 @@ def build_worker_prompt(
         agent_spec: The agent's role specification.
         upstream_summaries: Mapping of context_key -> upstream task summary.
         skill_descriptions: Pre-filtered skill description text.
+        upstream_files: Workspace copy of each upstream summary, so a role
+            that receives only an excerpt can read the full text.
         grounding_block: Optional "Ground Truth" markdown produced by
             :func:`src.swarm.grounding.format_grounding_block`. Spliced in
             ahead of the Execution Rules section so the worker sees real
@@ -368,7 +371,11 @@ def build_worker_prompt(
     if upstream_summaries:
         sections = []
         for key, summary in upstream_summaries.items():
-            sections.append(f"### {key}\n{summary}")
+            local = (upstream_files or {}).get(key)
+            pointer = (
+                f"\n\n(Full upstream text — read it with read_file: {local})" if local else ""
+            )
+            sections.append(f"### {key}\n{summary}{pointer}")
         upstream_block = (
             "## Upstream Context (from previous agents)\n\n"
             + "\n\n".join(sections)
@@ -566,6 +573,7 @@ def run_worker(
     agent_config: AgentConfig | None = None,
     cancel_event: threading.Event | None = None,
     call_budget: SwarmCallBudget | None = None,
+    upstream_files: dict[str, str] | None = None,
 ) -> WorkerResult:
     """Run one worker task, releasing the per-task LLM client on exit.
 
@@ -617,6 +625,7 @@ def run_worker(
             agent_config=agent_config,
             cancel_event=cancel_event,
             call_budget=call_budget,
+            upstream_files=upstream_files,
         )
     finally:
         llm.close()
@@ -636,6 +645,7 @@ def _run_worker_impl(
     llm: ChatLLM,
     cancel_event: threading.Event | None = None,
     call_budget: SwarmCallBudget | None = None,
+    upstream_files: dict[str, str] | None = None,
 ) -> WorkerResult:
     """Execute a single worker task using a lightweight ReAct loop.
 
@@ -701,6 +711,7 @@ def _run_worker_impl(
     skill_desc = _filter_skill_descriptions(skills_loader, agent_spec.skills)
     system_prompt = build_worker_prompt(
         agent_spec, upstream_summaries, skill_desc, grounding_block=grounding_block,
+        upstream_files=upstream_files,
     )
 
     # Token accounting accumulators — initialized before the first exit path

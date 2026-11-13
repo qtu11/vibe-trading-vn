@@ -204,6 +204,30 @@ def test_context_file_symlink_cannot_redirect_writes(tmp_path):
     assert list(outside.iterdir()) == []
 
 
+def test_upstream_context_carries_an_excerpt_and_a_pointer_to_the_full_text():
+    """A role must be able to read the whole upstream analysis, not a digest.
+
+    The editor of a review inherits three upstream analyses. Carrying all of
+    them in the prompt started it at ~86,000 provider tokens of a 102,400
+    window, so the runtime now hands over an excerpt plus a copy of the full
+    text in the role's own workspace.
+    """
+    from src.swarm.worker import build_worker_prompt
+
+    full = "FINDING " + ("detail " * 4_000)
+    spec = SwarmAgentSpec(id='editor', role='Editor', system_prompt='Edit {upstream_context}',
+                           tools=['read_file'], max_iterations=5)
+    prompt = build_worker_prompt(
+        spec,
+        {'critique': full},
+        '',
+        upstream_files={'critique': 'C:/run/upstream/critique.md'},
+    )
+
+    assert 'read_file: C:/run/upstream/critique.md' in prompt
+    assert full[:200] in prompt
+
+
 def test_worker_meter_scales_growth_by_the_providers_real_tokenization(tmp_path):
     """New content must be counted the way the provider counts it.
 
