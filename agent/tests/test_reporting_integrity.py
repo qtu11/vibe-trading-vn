@@ -44,6 +44,60 @@ def test_duplicate_metric_keys_cannot_override_price_or_target():
         ResearchReport.model_validate(payload)
 
 
+def test_export_error_carries_the_numbers_each_source_contains(tmp_path):
+    """The repair loop needs the available numbers, not only the failure.
+
+    The evidence gate rejects any figure the sources do not say. Without the
+    numbers in hand, the parent guessed which figures were available and
+    fixed them one at a time: on a live TCB run that cost 80 iterations.
+    """
+    from src.agent.grounding import GroundingLedger
+    from src.agent.tool_context import current_grounding
+
+    ledger = GroundingLedger(run_dir=tmp_path / "run", user_message="Research TCB")
+    ledger.ingest_observation(
+        tool_name="read_url",
+        arguments={},
+        result=json.dumps({
+            "status": "ok",
+            "url": "https://issuer.example/filing",
+            "content": "Doanh thu quý 45.200 tỷ đồng, NIM 4,1%",
+        }),
+        call_id="call-1",
+        success=True,
+    )
+    token = current_grounding.set(ledger)
+    try:
+        payload = {
+            "market": "VN_EQUITY",
+            "symbol": "TCB",
+            "exchange": "HOSE",
+            "company_name": "Techcombank",
+            "title": "Báo cáo phân tích TCB",
+            "subtitle": "Cập nhật kết quả kinh doanh và định giá",
+            "data_as_of": "2026-11-12",
+            "overview": "Doanh thu quý đạt 45.200 tỷ đồng theo báo cáo đã đọc.",
+            "executive_summary": "Doanh thu 99.999 tỷ đồng trong quý.",
+            "executive_summary_evidence": {"source_ids": ["S1"], "evidence_kind": "cited"},
+            "overview_evidence": {"source_ids": ["S1"], "evidence_kind": "cited"},
+            "sources": [{
+                "id": "S1",
+                "title": "Báo cáo kết quả kinh doanh",
+                "url": "https://issuer.example/filing",
+            }],
+        }
+        result = json.loads(ExportResearchReportTool().execute(report=payload))
+    finally:
+        current_grounding.reset(token)
+
+    assert result["ok"] is False
+    sources = result["collected_sources"]
+    assert sources, "the error must name the pages this run can cite"
+    numbers = sources[0]["numbers"]
+    assert numbers, "the error must carry the numbers the source contains"
+    assert any(abs(number - 45.2) < 0.001 or abs(number - 45200) < 0.5 for number in numbers)
+
+
 def test_numeric_display_cells_are_accepted_as_strings():
     """A number written where a display string belongs must not cost a retry.
 

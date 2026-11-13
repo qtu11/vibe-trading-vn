@@ -61,7 +61,15 @@ class ReportEvidenceError(ValueError):
 
 
 def _collected_catalog(context: ReportEvidenceContext, *, limit: int = 40) -> list[dict[str, Any]]:
-    """Compact list of pages this run can cite, keyed by the id the tool used."""
+    """Compact list of pages this run can cite, keyed by the id the tool used.
+
+    The numbers each source actually contains travel with it. The evidence
+    gate rejects any figure the sources do not say, and the repair loop it
+    caused was the most expensive part of the parent: on a live TCB run the
+    parent spent 80 iterations guessing which figures were available and
+    fixed them one at a time, because the error named the offending number
+    but never the numbers it could have used.
+    """
     catalog: list[dict[str, Any]] = []
     seen: set[str] = set()
     for record in context.sources:
@@ -77,6 +85,7 @@ def _collected_catalog(context: ReportEvidenceContext, *, limit: int = 40) -> li
             "content_chars": record.content_chars,
             "cite_allowed": bool(record.cite_allowed),
             "retrieved_at": record.retrieved_at,
+            "numbers": [round(number, 6) for number in list(record.numbers)[:MAX_CATALOG_NUMBERS]],
         })
         if len(catalog) >= limit:
             break
@@ -87,6 +96,9 @@ def _collected_catalog(context: ReportEvidenceContext, *, limit: int = 40) -> li
 #: The point is to repair every class at once, not to dump 200 paragraph hits.
 _MAX_NUMBER_ISSUES = 16
 
+#: How many numeric readings of one source travel with the error payload.
+MAX_CATALOG_NUMBERS = 60
+
 
 def _evidence_issue_summary(issues: list[dict[str, Any]]) -> str:
     problems = [str(issue.get("problem") or "") for issue in issues if issue.get("problem")]
@@ -94,6 +106,11 @@ def _evidence_issue_summary(issues: list[dict[str, Any]]) -> str:
     if len(problems) > 6:
         head += f"; … và {len(problems) - 6} lỗi bằng chứng khác"
     return head or "Báo cáo chưa khớp bằng chứng đã thu thập"
+
+
+def source_number_catalog(context: ReportEvidenceContext) -> list[dict[str, Any]]:
+    """Public view of the collected pages, with the numbers they contain."""
+    return _collected_catalog(context)
 
 
 def from_grounding_ledger(ledger: GroundingLedger, *, as_of: datetime | None = None) -> ReportEvidenceContext:

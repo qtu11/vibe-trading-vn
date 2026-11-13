@@ -9,6 +9,22 @@ from src.agent.tools import BaseTool
 from src.reporting.service import ReportJobError, ReportJobService
 
 
+def _citable_sources(ledger: Any) -> list[dict[str, Any]]:
+    """The pages this run can cite, with the numbers each one actually says.
+
+    The evidence gate rejects any figure the sources do not contain, so the
+    repair loop needs the available numbers as much as it needs the error.
+    """
+    from src.reporting.evidence import from_grounding_ledger, source_number_catalog
+
+    if ledger is None:
+        return []
+    try:
+        return source_number_catalog(from_grounding_ledger(ledger))
+    except Exception:  # pragma: no cover - the catalog is advisory only
+        return []
+
+
 def _repair_hint(code: str) -> str:
     """Actionable next step for a failed export, keyed by error class."""
     return _REPAIR_HINTS.get(code, "")
@@ -132,7 +148,7 @@ class ExportResearchReportTool(BaseTool):
                 return json.dumps({"ok": False, "status": "error", "error": release_error,
                                    "error_code": release_error["code"], "message": release_error["message"],
                                    "accepted_report": report_dict,
-                                   "collected_sources": ledger.source_citations()}, ensure_ascii=False)
+                                   "collected_sources": _citable_sources(ledger)}, ensure_ascii=False)
             evidence_context = from_grounding_ledger(ledger) if ledger is not None else None
             job = service.create_job(report_data=report_dict, formats=requested_formats, evidence_context=evidence_context, minimum_pages=minimum_pages)
             download_links = [
