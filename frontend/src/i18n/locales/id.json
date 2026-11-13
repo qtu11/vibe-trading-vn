@@ -1900,7 +1900,7 @@
     "waitingForEvents": "Menunggu event dari Agent...",
     "teamStarting": "Tim sedang dimulai — update pertama akan muncul dalam beberapa detik…",
     "detailsUnavailable": "detail tidak tersedia",
-    "tokens": "↑{{input}} ↓{{output}} token",
+    "tokens": "↑{{input}} ↓{{output}} token tim",
     "estimated": "estimasi",
     "tokenSourceUnlabeled": "sumber tanpa label"
   },

@@ -1886,7 +1886,7 @@
     "waitingForEvents": "エージェントイベントを待機中...",
     "teamStarting": "チームを起動中です。数秒で最初の進捗が届きます…",
     "detailsUnavailable": "詳細は利用できません",
-    "tokens": "↑{{input}} ↓{{output}} トークン",
+    "tokens": "↑{{input}} ↓{{output}} チームトークン",
     "estimated": "推定",
     "tokenSourceUnlabeled": "出典未表記"
   },

@@ -1900,7 +1900,7 @@
     "waitingForEvents": "Warten auf Agent-Ereignisse...",
     "teamStarting": "Das Team startet — erste Updates in wenigen Sekunden…",
     "detailsUnavailable": "Details nicht verfügbar",
-    "tokens": "↑{{input}} ↓{{output}} Tokens",
+    "tokens": "↑{{input}} ↓{{output}} Team-Token",
     "estimated": "geschätzt",
     "tokenSourceUnlabeled": "Quelle nicht gekennzeichnet"
   },

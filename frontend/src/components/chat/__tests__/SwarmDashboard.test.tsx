@@ -115,4 +115,27 @@ describe("SwarmDashboard", () => {
 
     expect(html).not.toContain("animate-spin");
   });
+
+  it("shows how long the role worked, not how long its last tool call took", () => {
+    // `elapsed_s` carries the last tool call's duration; the column heading
+    // is the role's time, so the server's start timestamp wins.
+    const started = Date.now() - 16 * 60 * 1000;
+    const html = renderToStaticMarkup(
+      <SwarmDashboard
+        agents={[
+          {
+            agentId: "critique",
+            status: "running",
+            tool: "read_url",
+            elapsed_s: 3,
+            startedAt: started,
+            iterations: 9,
+          },
+        ]}
+      />,
+    );
+
+    expect(html).toContain("16m");
+    expect(html).not.toContain(">3s<");
+  });
 });

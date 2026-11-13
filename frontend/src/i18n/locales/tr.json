@@ -1860,7 +1860,7 @@
     "waitingForEvents": "Aracı olayları bekleniyor…",
     "teamStarting": "Ekip hazırlanıyor; ilk güncellemeler birkaç saniye içinde…",
     "detailsUnavailable": "ayrıntılar alınamıyor",
-    "tokens": "↑{{input}} ↓{{output}} belirteç",
+    "tokens": "↑{{input}} ↓{{output}} ekip belirteci",
     "estimated": "tahmini",
     "tokenSourceUnlabeled": "kaynak etiketsiz"
   },

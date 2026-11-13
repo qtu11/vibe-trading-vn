@@ -1886,7 +1886,7 @@
     "waitingForEvents": "بانتظار أحداث الوكيل...",
     "teamStarting": "الفريق قيد التشغيل — أولى التحديثات خلال ثوانٍ…",
     "detailsUnavailable": "التفاصيل غير متاحة",
-    "tokens": "↑{{input}} ↓{{output}} رموز",
+    "tokens": "↑{{input}} ↓{{output}} رموز الفريق",
     "estimated": "تقديرية",
     "tokenSourceUnlabeled": "مصدر غير موسوم"
   },

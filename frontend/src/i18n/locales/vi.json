@@ -1900,7 +1900,7 @@
     "waitingForEvents": "Đang chờ sự kiện đại lý...",
     "teamStarting": "Nhóm đang hoàn thiện - cập nhật lần đầu sau vài giây…",
     "detailsUnavailable": "chi tiết không có sẵn",
-    "tokens": "↑{{input}} ↓{{output}} token",
+    "tokens": "↑{{input}} ↓{{output}} token đội nghiên cứu",
     "estimated": "ước lượng",
     "tokenSourceUnlabeled": "nguồn không được gắn nhãn"
   },

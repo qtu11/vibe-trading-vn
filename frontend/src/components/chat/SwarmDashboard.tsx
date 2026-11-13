@@ -46,6 +46,23 @@ function formatElapsed(
   return t("swarm.elapsed.minutesSeconds", { minutes: mins, seconds: secs });
 }
 
+/**
+ * How long the role has been working, not how long its last tool call took.
+ *
+ * The backend reports `elapsed_s` for the tool that just finished, which the
+ * "THỜI GIAN" column used to show as the role's own time — a 3-second read
+ * next to a 16-minute role. The server's start timestamp is the honest
+ * number; the tool duration stays as the fallback for rows that never
+ * started.
+ */
+function roleElapsed(agent: SwarmAgentStatus): number | undefined {
+  if (agent.startedAt) {
+    const seconds = (Date.now() - agent.startedAt) / 1000;
+    if (Number.isFinite(seconds) && seconds > 0) return seconds;
+  }
+  return agent.elapsed_s;
+}
+
 function statusTone(status: SwarmAgentDisplayStatus): string {
   switch (status) {
     case "done":
@@ -203,7 +220,7 @@ const WideAgentRow = memo(function WideAgentRow({
         className="min-w-0 text-end font-mono text-[11px] text-muted-foreground"
         role="cell"
       >
-        <div className="truncate">{formatElapsed(agent.elapsed_s, t)}</div>
+        <div className="truncate">{formatElapsed(roleElapsed(agent), t)}</div>
         {agent.iterations != null && (
           <div
             className="inline-flex items-center justify-end gap-1 text-[10px]"
@@ -278,7 +295,7 @@ const NarrowAgentCard = memo(function NarrowAgentCard({
         />
         <span className="shrink-0">
           <span className="sr-only">{t("swarmStatus.time")}</span>
-          {formatElapsed(agent.elapsed_s, t)}
+          {formatElapsed(roleElapsed(agent), t)}
         </span>
       </div>
     </div>

@@ -1900,7 +1900,7 @@
     "waitingForEvents": "در انتظار رویدادهای ایجنت…",
     "teamStarting": "تیم در حال آماده‌سازی است — اولین به‌روزرسانی‌ها در چند ثانیه…",
     "detailsUnavailable": "جزئیات در دسترس نیست",
-    "tokens": "↑{{input}} ↓{{output}} توکن",
+    "tokens": "↑{{input}} ↓{{output}} توکن تیم",
     "estimated": "تخمینی",
     "tokenSourceUnlabeled": "منبع بدون برچسب"
   },
