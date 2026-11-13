@@ -2,7 +2,6 @@
 
 import json
 import threading
-from pathlib import Path
 
 from src.agent.loop import AgentLoop
 from src.agent.tools import BaseTool, ToolRegistry
@@ -108,7 +107,10 @@ def test_real_research_team_reads_shared_sources_and_resumes_one_run(tmp_path, m
             assert payload["_sources"][0]["id"] == "S1"
             assert payload["_sources"][0]["url"] == "https://issuer.example/filing"
             document = payload["source_documents"][0]
-            assert Path(document["full_text_path"]).is_relative_to(loop._grounding.run_dir)
+            # Shared copies live in the parent sandbox and are handed over as
+            # paths relative to the parent's run directory.
+            resolved = (loop._grounding.run_dir / document["full_text_path"]).resolve()
+            assert resolved.is_relative_to(loop._grounding.run_dir)
             assert payload["evidence_parts"]
             for path in [document["full_text_path"], *payload["evidence_parts"]]:
                 observed = json.loads(ReadFileTool().execute(path=path, run_dir=str(loop._grounding.run_dir)))

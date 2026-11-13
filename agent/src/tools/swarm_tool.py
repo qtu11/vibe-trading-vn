@@ -11,6 +11,7 @@ import logging
 import re
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 from src.agent.tools import BaseTool
@@ -718,6 +719,7 @@ class SwarmTool(BaseTool):
                 payload["evidence_parts"] = list(dict.fromkeys(
                     part for observation in shared for part in observation.get("parts", [])
                 ))
+                payload = _order_for_the_parent(payload, run_dir=_parent_run_dir(owner))
                 return json.dumps(payload, ensure_ascii=False)
             return result
 
@@ -809,6 +811,88 @@ def _format_result(
         "budget_stop_reason": getattr(run, "budget_stop_reason", None),
     }
     return json.dumps(result, ensure_ascii=False, indent=2)
+
+
+def _parent_run_dir(owner: Any) -> Path | None:
+    """The parent request's run directory, where shared copies live."""
+    run_dir = getattr(owner, "run_dir", None)
+    return Path(run_dir) if run_dir else None
+
+
+def _relative_to_run(path: Any, run_dir: Path | None) -> Any:
+    """Render a parent-sandbox path relative to the parent's run directory.
+
+    The shared evidence copies live inside the parent's run directory, and
+    `read_file` resolves a relative path against that directory first. The
+    absolute form cost about 120 characters per path, and a review hands the
+    parent hundreds of them.
+    """
+    if not isinstance(path, str) or run_dir is None:
+        return path
+    try:
+        return Path(path).resolve().relative_to(run_dir.resolve()).as_posix()
+    except (ValueError, OSError):
+        return path
+
+
+def _order_for_the_parent(payload: dict[str, Any], *, run_dir: Path | None = None) -> dict[str, Any]:
+    """Put what the parent needs first, and drop what it already has.
+
+    The receipt of a four-role review is ~214,000 characters: the editor's
+    analysis appears twice (as `final_report` and as the last task's summary)
+    and every shared evidence path is written in full. The parent reads the
+    result in parts, so what sits at the front decides whether it finds the
+    citable sources at all.
+    """
+    final_report = payload.get("final_report") or ""
+    tasks = payload.get("tasks")
+    if isinstance(tasks, list):
+        trimmed = []
+        for task in tasks:
+            if not isinstance(task, dict):
+                trimmed.append(task)
+                continue
+            summary = task.get("summary")
+            if final_report and summary == final_report:
+                # The same text sits in `final_report`; keeping it twice
+                # doubled the parent's prompt for nothing.
+                task = {key: value for key, value in task.items() if key != "summary"}
+            trimmed.append(task)
+        payload = {**payload, "tasks": trimmed}
+    documents = payload.get("source_documents")
+    if isinstance(documents, list):
+        payload = {
+            **payload,
+            "source_documents": [
+                {
+                    **document,
+                    **{
+                        field: _relative_to_run(document.get(field), run_dir)
+                        for field in ("artifact_path", "text_path", "full_text_path")
+                        if document.get(field)
+                    },
+                }
+                for document in documents
+                if isinstance(document, dict)
+            ],
+        }
+    parts = payload.get("evidence_parts")
+    if isinstance(parts, list):
+        payload = {**payload, "evidence_parts": [_relative_to_run(part, run_dir) for part in parts]}
+    order = (
+        "status", "wait_budget_exhausted", "run_id", "preset", "final_report",
+        "_sources", "tasks", "token_usage", "error", "source_documents",
+        "evidence_parts", "auto_variables", "max_llm_calls", "llm_calls_started",
+        "llm_calls_unknown_usage", "budget_stop_reason",
+    )
+    ordered: dict[str, Any] = {}
+    for key in order:
+        if key in payload:
+            ordered[key] = payload[key]
+    for key, value in payload.items():
+        if key not in ordered:
+            ordered[key] = value
+    return ordered
 
 
 def __getattr__(name: str):
