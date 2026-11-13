@@ -297,6 +297,37 @@ Vai `critical_reviewer` ở run 1 làm được 11 lượt đọc rồi chết; 
 **45 lượt** và hoàn thành. `domain_analyst` chạm trần 30 lượt ở run 1 và 28
 lượt ở run 3 nhưng lượt nào cũng có bằng chứng thật.
 
+### 3.4 Bước cha: hai lỗi nữa, đo được từ receipt thật
+
+Run thứ 3 đã qua cả 4 vai nhưng cha fail ở bước xuất file. Receipt mà cha
+nhận được (lưu tại `tool-results/1f78babf29…/result.json`) cho thấy nguyên nhân:
+
+```
+run_swarm result: 214.102 ký tự
+   final_report      31.146   (báo cáo của vai editor)
+   tasks             87.359   (trong đó lặp lại nguyên văn final_report)
+   _sources          16.518   (danh sách nguồn để trích dẫn)
+   source_documents  43.740   (mọi đường dẫn tuyệt đối)
+   evidence_parts    34.680   (mọi đường dẫn tuyệt đối)
+```
+
+1. **`SCHEMA_VALIDATION_FAILED`**: `valuation_scenarios.rows.*.target_price:
+   Input should be a valid string (x3)` — model truyền **số** cho ô hiển thị.
+   Mỗi lần sửa tốn trọn một lượt LLM (~86K token input); cha đã dùng hết
+   **50 lượt** rồi hết ngân sách, và lượt cuối không kịp trích dẫn nguồn →
+   `SOURCE_CITATIONS_REQUIRED`.
+   **Đã sửa**: schema chấp nhận số ở ô hiển thị (chuyển thành chuỗi hiển
+   thị của chính số đó, không bịa đơn vị hay làm tròn) và mô tả tool nói rõ
+   điều đó.
+
+2. **Danh sách nguồn nằm cuối receipt** → cha phải đọc ~20 phần mới tới,
+   trong khi phần đầu là báo cáo và các task summary. Cha đọc được 2 phần.
+   **Đã sửa**: receipt dẫn đầu bằng `final_report` + `_sources`, bỏ bản lặp
+   của báo cáo editor, và đưa đường dẫn bằng **tương đối** với run dir của
+   cha (read_file tự phân giải theo `run_dir`).
+   Đo trên payload thật: **214.102 → 165.931 ký tự (78%)**, và phần cha cần
+   nằm ngay đầu.
+
 ---
 
 ## 4. Giao diện: 5 lỗi khiến người dùng hiểu sai
