@@ -35,6 +35,36 @@ class DatumEvidence(BaseModel):
     methodology: str = Field(default="", max_length=1500)
 
 
+def _display_string(value: Any) -> Any:
+    """Accept a number where a display string is expected.
+
+    A model writes a target price, an upside or a table cell as a number
+    about half the time. Rejecting that shape cost a whole export round
+    trip: on a live TCB run the parent spent its entire iteration budget
+    repairing one field shape instead of delivering the report. A number is
+    rendered as its own display form — no unit, scale or rounding is
+    invented, so the evidence check still sees the number the model wrote.
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            return value
+        if value.is_integer():
+            return str(int(value))
+        return f"{value:.6f}".rstrip("0").rstrip(".")
+    return value
+
+
+def _display_string_list(value: Any) -> Any:
+    """Apply :func:`_display_string` to every cell of a display column."""
+    if isinstance(value, list):
+        return [_display_string(item) for item in value]
+    return value
+
+
 class Market(str, Enum):
     VN_EQUITY = "VN_EQUITY"
     FOREX = "FOREX"
@@ -132,6 +162,11 @@ class FinancialRow(DatumEvidence):
     indent: int = Field(default=0, ge=0, le=2)
     note: str = Field(default="", max_length=400)
     emphasis: bool = False
+
+    @field_validator("values", mode="before")
+    @classmethod
+    def accept_numeric_cells(cls, value):
+        return _display_string_list(value)
 
 
 class FinancialTable(DatumEvidence):
@@ -298,6 +333,11 @@ class PeerRow(DatumEvidence):
     cell_evidence: list[DatumEvidence] = Field(default_factory=list)
     note: str = Field(default="", max_length=200)
 
+    @field_validator("values", mode="before")
+    @classmethod
+    def accept_numeric_cells(cls, value):
+        return _display_string_list(value)
+
 
 class ComparisonTable(DatumEvidence):
     title: str = Field(min_length=1, max_length=180)
@@ -323,6 +363,11 @@ class ScenarioRow(DatumEvidence):
     upside: str = Field(default="", max_length=60)
     assumptions: str = Field(default="", max_length=400)
     tone: Literal["positive", "negative", "neutral", "base"] = "neutral"
+
+    @field_validator("target_price", "upside", mode="before")
+    @classmethod
+    def accept_numeric_display(cls, value):
+        return _display_string(value)
 
 
 class SensitivityTable(DatumEvidence):

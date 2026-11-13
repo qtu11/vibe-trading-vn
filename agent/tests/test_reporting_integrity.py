@@ -44,6 +44,32 @@ def test_duplicate_metric_keys_cannot_override_price_or_target():
         ResearchReport.model_validate(payload)
 
 
+def test_numeric_display_cells_are_accepted_as_strings():
+    """A number written where a display string belongs must not cost a retry.
+
+    The model writes a target price, an upside or a table cell as a number
+    about half the time. On a live TCB run the parent spent its whole
+    iteration budget repairing that one shape instead of delivering the
+    report, so a number is rendered as its own display form.
+    """
+    from src.reporting.schema import FinancialRow, PeerRow, ScenarioRow
+
+    row = ScenarioRow(case="Base", target_price=32000, upside=15.5, source_ids=["S1"])
+    assert row.target_price == "32000"
+    assert row.upside == "15.5"
+
+    financial = FinancialRow(label="NIM (%)", values=[4.1, "3,9"], cell_evidence=[])
+    assert financial.values == ["4.1", "3,9"]
+
+    peer = PeerRow(company="ACB", values=[12000, 18.2])
+    assert peer.values == ["12000", "18.2"]
+
+    # A string the model wrote keeps its own formatting.
+    keep = ScenarioRow(case="Base", target_price="32.000 đ", upside="+15,5%")
+    assert keep.target_price == "32.000 đ"
+    assert keep.upside == "+15,5%"
+
+
 def test_upside_must_match_prices_and_units():
     payload = sample()
     payload["valuation_metrics"][1]["value"] = 200
