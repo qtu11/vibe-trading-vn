@@ -208,7 +208,10 @@ lần gỡ thật sự giải phóng byte.
 |---|---|
 | Ghi `grounding_evidence.json` mỗi 5s | 1.9MB / 2.116 bản ghi, `json.dumps` 17ms → **~40ms/lần**, không đáng kể |
 | `reconcile_run` đọc O(n) `events.jsonl` | Đọc lại toàn bộ file mỗi 5s: vài MB/lần — đáng kể về I/O nhưng không giải thích độ trễ LLM |
+| Ghi lười đo được | Đo để loại trừ |
+|---|---|
 | Thread pool agent 4 slot bị chiếm | Đúng (1 slot trong 4 suốt 2h) — ảnh hưởng chat song song, không phải nguyên nhân chậm của chính lượt chạy |
+| Khối "Available Skills" của worker | Vai **không** khai báo `skills:` nhận mô tả **toàn bộ** skill (`_filter_skill_descriptions` trả `loader.get_descriptions()` khi danh sách rỗng) — 22.781 ký tự system prompt cho một vai chỉ viết "Analyze." Trong preset review có khai báo 6 skill nên chỉ mất 1.206 ký tự. **Chưa sửa** (ngoài phạm vi, và có thể là chủ ý để vai gọi `load_skill` cho bất kỳ skill nào) — nhưng mọi preset mới không khai báo `skills:` sẽ trả giá này. |
 
 Kết luận: **nguyên nhân chậm là số lượt LLM × chi phí prefill lại do nén lặp**,
 không phải I/O.
@@ -257,6 +260,42 @@ new behaviour                 : survives and continues the review
 Con số **104.887** khớp **từng chữ số** với sự kiện `worker_token_limit` của
 run thật → replay là đúng. Với cơ cứu hộ tục, cùng trạng thái đó được hạ về
 88.706 token và **vai reviewer sống sót**, nên cả review không sập.
+
+### 3.3 Xác minh end-to-end: run thứ 3 hoàn tất cả 4 vai
+
+Sau khi sửa 3 nguyên nhân ở mục 2.7–2.9, yêu cầu TCB được chạy lại trên
+server đã restart (code mới) và bản build frontend mới:
+
+```
+run     : swarm-20261113-004002-6151a0a4   terminal=True
+elapsed : 3081s (51.3 min)
+
+agent                status  iters  tools  offload  emergency  peak_in     total_in
+source_analyst       done      26     81       3         0     81,293    1,408,861
+domain_analyst       done      28    163      12         1     99,367    2,265,366
+critical_reviewer    done      22     45       4         0     82,721    1,556,345
+research_editor      done      19     78       5         0    100,974    1,574,474
+
+run status: completed
+  task sources    completed  iters=26 tool_calls=29
+  task analysis   completed  iters=28 tool_calls=100
+  task critique   completed  iters=22 tool_calls=30
+  task editing    completed  iters=19 tool_calls=25
+```
+
+So sánh với hai run trước:
+
+| | Run 1 (gốc) | Run 2 (sửa vòng 1) | Run 3 (sửa vòng 2) |
+|---|---|---|---|
+| `critical_reviewer` | **chết** 104.887 token | **chết** (không tới) | **xong**, 22 lượt / 45 tool |
+| `domain_analyst` | xong (30 lượt, đạt trần) | **chết** 103.648 token | **xong**, 28 lượt / 163 tool |
+| `research_editor` | chưa tới | chưa tới | **xong**, 19 lượt |
+| Khối shared-observations | 114.486 ký tự | 114.486 ký tự | **67.775 ký tự** |
+| Lượt cứu hộ tục | không có | không chạy (không gỡ được gì) | **chạy 1 lần, vai sống sót** |
+
+Vai `critical_reviewer` ở run 1 làm được 11 lượt đọc rồi chết; ở run 3 nó làm
+**45 lượt** và hoàn thành. `domain_analyst` chạm trần 30 lượt ở run 1 và 28
+lượt ở run 3 nhưng lượt nào cũng có bằng chứng thật.
 
 ---
 
