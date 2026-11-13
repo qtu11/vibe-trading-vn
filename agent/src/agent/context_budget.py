@@ -254,14 +254,38 @@ class ContextMeter:
     The provider reports what the last request cost; messages appended or
     compacted since then are counted by estimate. Before any usage arrives the
     whole prompt is estimated, tool schemas included.
+
+    The estimate of new content is scaled by the ratio the provider actually
+    charged. A local ``chars/4`` estimate was optimistic by more than 2x on
+    the Vietnamese research prompts that broke the swarm worker: the worker
+    believed it was at 44,000 tokens while the provider counted 95,582, so it
+    never compacted in time and the request died on a size check. The ratio is
+    learned from the last real usage and clamped so an optimistic estimate is
+    never trusted over a measured one.
     """
 
-    def __init__(self, estimator: Callable[[Any], int] = estimate_tokens) -> None:
+    #: Bounds for the learned provider/estimate ratio.
+    MIN_RATIO = 1.0
+    MAX_RATIO = 3.0
+
+    def __init__(
+        self,
+        estimator: Callable[[Any], int] = estimate_tokens,
+        *,
+        learn_ratio: bool = False,
+    ) -> None:
         self._estimate = estimator
         self._anchor: Optional[tuple[int, int]] = None
         self.static_tokens: Optional[int] = None
         self._anchor_schema_tokens: Optional[int] = None
         self._static_schema_tokens: Optional[int] = None
+        self._ratio: float = 1.0
+        #: Scale the estimated growth by the provider's real tokenization.
+        #: Off by default: the main agent drives a three-layer compaction
+        #: ladder whose thresholds are calibrated against the plain estimate.
+        #: The swarm worker has only one layer, so it needs the true count
+        #: to compact before the provider rejects the request.
+        self._learn_ratio = learn_ratio
 
     def observe(self, input_tokens: Optional[int], messages: list, *, tool_schema_tokens: Optional[int] = None) -> None:
         """Anchor on the real input size of the request just answered.
@@ -273,8 +297,12 @@ class ContextMeter:
         """
         if not isinstance(input_tokens, int) or isinstance(input_tokens, bool) or input_tokens <= 0:
             return
-        self._anchor = (input_tokens, self._estimate(messages))
+        estimate = self._estimate(messages)
+        self._anchor = (input_tokens, estimate)
         self._anchor_schema_tokens = tool_schema_tokens
+        if self._learn_ratio and estimate > 0:
+            ratio = input_tokens / estimate
+            self._ratio = min(max(ratio, self.MIN_RATIO), self.MAX_RATIO)
         if self.static_tokens is None:
             # The first request is the static prompt plus the opening turn(s).
             self.static_tokens = max(0, input_tokens - self._estimate(messages[1:]))
@@ -286,7 +314,8 @@ class ContextMeter:
             return self._estimate(messages) + tool_schema_tokens
         anchor_input, anchor_estimate = self._anchor
         schema_delta = 0 if self._anchor_schema_tokens is None else tool_schema_tokens - self._anchor_schema_tokens
-        return max(0, anchor_input + self._estimate(messages) - anchor_estimate + schema_delta)
+        growth = self._estimate(messages) - anchor_estimate
+        return max(0, int(anchor_input + growth * self._ratio + schema_delta))
 
     def static(self, messages: list, tool_schema_tokens: int) -> int:
         """Static prompt size: measured once usage arrives, else estimated."""

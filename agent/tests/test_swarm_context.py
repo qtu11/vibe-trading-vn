@@ -204,6 +204,29 @@ def test_context_file_symlink_cannot_redirect_writes(tmp_path):
     assert list(outside.iterdir()) == []
 
 
+def test_worker_meter_scales_growth_by_the_providers_real_tokenization(tmp_path):
+    """New content must be counted the way the provider counts it.
+
+    The local ``chars/4`` estimate was more than 2x optimistic on the
+    Vietnamese research prompts: the worker believed it was at 44,000 tokens
+    while the provider counted 95,582, so it never compacted in time and the
+    request died on a size check.
+    """
+    from src.agent.context_budget import estimate_tokens
+
+    context = WorkerContext(model='deepseek-v4.1-flash-1017', artifact_dir=tmp_path,
+                            can_read_files=False)
+    messages = [{'role': 'system', 'content': 'x' * 4_000}]
+    local = estimate_tokens(messages)
+    context.observe(messages, [], {'input_tokens': local * 2})
+
+    grown = messages + [{'role': 'tool', 'content': 'y' * 4_000}]
+    local_growth = estimate_tokens(grown) - local
+    reported = context.tokens(grown, [])
+
+    assert reported > local * 2 + local_growth
+
+
 def test_worker_refuses_over_budget_request_without_discarding_fresh_results(tmp_path, monkeypatch):
     registry = ToolRegistry()
     registry.register(_EvidenceTool('probe'))
@@ -229,6 +252,64 @@ def test_worker_refuses_over_budget_request_without_discarding_fresh_results(tmp
     assert result.status == 'token_limit'
     messages = json.loads(next(tmp_path.rglob('messages.json')).read_text(encoding='utf-8'))
     assert json.loads(messages[-1]['content'])['observed'] == 'probe'
+
+
+def test_emergency_compaction_frees_small_results_too(tmp_path, monkeypatch):
+    """A transcript of many small results still overflows and must be rescued.
+
+    On the live TCB review that killed the domain analyst, all 78 tool
+    results were under 1,000 characters, so the emergency pass had nothing it
+    was allowed to move: the task died with `token_limit` at 103,648 tokens.
+    A tight window reproduces that shape.
+    """
+    monkeypatch.setenv('VIBE_TRADING_ALLOWED_RUN_ROOTS', str(tmp_path))
+    monkeypatch.setattr(worker, '_MAX_TOKEN_ESTIMATE', 15_000)
+
+    class _SmallTool(BaseTool):
+        name = 'probe'
+
+        def execute(self, **kwargs):
+            return json.dumps({'status': 'ok', 'detail': 'x' * 600})
+
+    registry = ToolRegistry()
+    registry.register(_SmallTool())
+    registry.register(ReadFileTool())
+    calls: list = []
+    events: list = []
+
+    class Model:
+        def stream_chat(self, messages, **kwargs):
+            calls.append(copy.deepcopy(messages))
+            if len(calls) == 1:
+                return LLMResponse(
+                    tool_calls=[ToolCallRequest(id=f'probe-{i}', name='probe', arguments={})
+                                for i in range(7)],
+                    # The provider counts this prompt at well above the local
+                    # chars/4 estimate, exactly as it does for real research
+                    # content with Vietnamese text and long URLs.
+                    usage_metadata={'input_tokens': 12_800, 'output_tokens': 10},
+                )
+            return LLMResponse(content='The filings support the risk assessment.')
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(worker, 'ChatLLM', lambda **kwargs: Model())
+    monkeypatch.setattr(worker, 'build_swarm_registry', lambda *args, **kwargs: registry)
+    result = worker.run_worker(
+        agent_spec=SwarmAgentSpec(
+            id='a', role='Analyst', system_prompt='Analyze.',
+            tools=['probe', 'read_file'], max_iterations=4,
+        ),
+        task=SwarmTask(id='t', agent_id='a', prompt_template='Read.'),
+        upstream_summaries={}, user_vars={}, run_dir=tmp_path,
+        event_callback=events.append,
+    )
+
+    assert result.status == 'completed', result.error
+    emergency = [event for event in events if event.type == 'worker_context_emergency_compaction']
+    assert emergency
+    assert len(emergency[0].data['results']) == 7
 
 
 def test_worker_compacts_an_over_budget_prompt_instead_of_dying(tmp_path, monkeypatch):

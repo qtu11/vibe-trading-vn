@@ -141,7 +141,68 @@ chờ × 1800s = 5400s → có thể hủy một run vẫn còn hợp lệ. Nay
 hồ thực, nhắc gom bằng chứng ở 70%, tắt công cụ ở mốc giữ 180s cuối, và hai
 mốc nay độc lập (trước đây mốc 70% chặn mất mốc cuối).
 
-### 2.7 Cái **không** phải nút thắt (đã đo để loại trừ)
+### 2.7 Lỗi 7 — khối shared-observations nuốt hơn nửa ngân sách của mọi vai sau
+
+Chạy thật thứ hai (sau vòng sửa đầu) để `domain_analyst` chết với
+`worker_token_limit {"tokens": 103648}`. Phân rã system prompt của vai đó:
+
+```
+## Role                              0
+## Available Skills              1.231
+## Market Data Tool Policy      1.231
+## Data Citation Discipline      1.648
+## Upstream Context              2.735
+## (vai trò của preset)          3.308 .. 19.360
+## Execution Rules              19.360
+## Current Date                 20.335
+## Collected tool observations 20.405 .. 134.891   <-- 114.486 ký tự (~66K token provider)
+```
+
+Khối "Collected tool observations" là JSON thô của **97 receipt**, mỗi receipt
+lặp lại đường dẫn tuyệt đối, 2 sha256, và bản ghi nguồn đầy đủ:
+
+| Thành phần | Kích thước | Tỉ lệ |
+|---|---|---|
+| `source_documents` | 82.978 | 48% |
+| `sources` | 41.531 | 24% |
+| `parts` (đường dẫn) | 21.624 | 12% |
+| `call_id` / `sha256` / id | 25.000 | 15% |
+
+**Đã sửa** (`agent/src/swarm/observations.py`): khối prompt được làm gọn và khử
+trùng lặp — mỗi nguồn và mỗi tài liệu chỉ xuất hiện **một lần**, chỉ giữ
+trường cần để trích dẫn/đọc, bỏ sha256 và đường dẫn trùng, và đường dẫn
+chuyển sang **tương đối** với workspace (read_file nhận đường dẫn tương đối
+theo `run_dir`).
+
+Đo trên chính 97 receipt đó: **188.270 → 85.512 ký tự (-55%)**, và trong luồng
+thật còn nhỏ hơn nữa vì đường dẫn được rút gọn. Sổ receipt đầy đủ vẫn được
+giữ cho ledger.
+
+### 2.8 Lỗi 8 — provider đếm gấp đôi ước lượng cục bộ
+
+Trong cùng run: provider báo **95.582 token** cho prompt mà heuristic
+`chars/4` ước lượng **44.504** → tỉ lệ **2,15×**. Ngân sách cứng 102.400
+được so với **số provider**, nhưng phần *tăng thêm* mỗi lượt lại được ước
+lượng bằng heuristic → worker luôn nghĩ mình còn dư chỗ cho tới khi đã vượt.
+
+**Đã sửa** (`agent/src/agent/context_budget.py`): `ContextMeter` học tỉ lệ
+provider/heuristic từ lần dùng thật và nhân phần tăng thêm với tỉ lệ đó
+(kẹp trong `[1, 3]`). Cố tình **chỉ bật cho swarm worker** (`learn_ratio=True`):
+agent chính dùng thang nén 3 tầp đã hiệu chuẩn theo ước lượng phẳng, đổi nó
+sẽ làm lệch hành vi đã ổn định.
+
+### 2.9 Lỗi 9 — cơ cứu hộ tục không gỡ được gì
+
+Ở run thứ hai, cơ cứu hộ tục **không chạy**: cả **78/78** kết quả tool của
+`domain_analyst` đều dưới 1.000 ký tự, mà ngưỡng bỏ qua của lượt nén bình
+thường là 1.000 ký tự → không có gì để gỡ. Thêm nữa marker đầy đủ (~500 ký
+tự) dài hơn chính kết quả nhỏ, nên gỡ nó cũng không giải phóng được byte nào.
+
+**Đã sửa**: lượt cứu vãn dùng ngưỡng 200 ký tự và marker ngắn
+(`[Worker context result moved: …]`), nên mọi kết quả nhỏ đều gỡ được và mỗi
+lần gỡ thật sự giải phóng byte.
+
+### 2.10 Cái **không** phải nút thắt (đã đo để loại trừ)
 
 | Giả thuyết | Kết quả đo |
 |---|---|

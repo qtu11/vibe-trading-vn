@@ -209,7 +209,8 @@ def test_shared_text_chunks_credit_delivery_and_reject_offloaded_or_changed_copy
         }), call_id="first", agent_id="reader", task_id="facts", artifact_dir=workspace)
         editor = tmp_path / "editor"
         prompt = observations.prepare(editor)
-        copied = json.loads(prompt[prompt.index("["):])[0]["source_documents"][0]
+        payload = json.loads(prompt[prompt.index("{"):])
+        copied = payload["documents"][0]
         path = copied["full_text_path"]
         tool = ReadFileTool()
         too_large = tool.execute(path=path, run_dir=str(editor), max_chars=20000)
@@ -221,10 +222,55 @@ def test_shared_text_chunks_credit_delivery_and_reject_offloaded_or_changed_copy
             assert observations.trusted_read({"path": path}, result)
             offset = json.loads(result)["next_offset"]
         assert current_document_coverage(document)["complete"]
-        Path(path).write_text("model replacement", encoding="utf-8")
+        # The prompt carries workspace-relative paths; read_file resolves them
+        # against the task root, so the copy lives under the editor directory.
+        (Path(editor) / path).write_text("model replacement", encoding="utf-8")
         assert not observations.trusted_read({"path": path}, tool.execute(path=path, run_dir=str(editor)))
     finally:
         current_grounding.reset(token)
+
+
+def test_prompt_view_lists_each_source_and_document_once_and_stays_readable(tmp_path, monkeypatch):
+    """The shared-observation block must not repeat the same evidence.
+
+    Repeating every receipt's full paths, digests and source records cost a
+    downstream role 114,486 characters of prompt on a live TCB review — more
+    than half of its window — before it read a single source itself.
+    """
+    from src.swarm.observations import SwarmObservations
+    from src.tools.source_documents import persist_document
+
+    monkeypatch.setenv("VIBE_TRADING_ALLOWED_RUN_ROOTS", str(tmp_path))
+    ledger = GroundingLedger(run_dir=tmp_path / "parent", user_message="Review filing")
+    workspace = tmp_path / "reader"
+    run_dir = tmp_path / "swarm"
+    run_dir.mkdir()
+    document = persist_document(source="https://issuer.example/full", content_type="text/plain",
+                                content_bytes=b"original source", full_text="Revenue 100 VND\n" * 1600,
+                                run_dir=workspace)
+    observations = SwarmObservations(ledger, run_dir, "dedupe")
+    for index in range(12):
+        observations.record(tool_name="read_url", arguments={}, result=json.dumps({
+            "status": "ok", "url": document["source"], "source_document": document,
+            "content": "Revenue 100 VND",
+        }), call_id=f"call-{index}", agent_id="reader", task_id="facts", artifact_dir=workspace)
+
+    editor = tmp_path / "editor"
+    prompt = observations.prepare(editor)
+    payload = json.loads(prompt[prompt.index("{"):])
+
+    assert len(payload["documents"]) == 1
+    assert len(payload["sources"]) == 1
+    assert len(payload["receipts"]) == 12
+
+    relative = payload["documents"][0]["full_text_path"]
+    assert not Path(relative).is_absolute()
+    read = json.loads(ReadFileTool().execute(path=relative, run_dir=str(editor)))
+    assert read["status"] == "ok"
+    assert "Revenue 100 VND" in read["content"]
+
+    # The block grows with the receipts, not with the evidence they repeat.
+    assert len(prompt) < 12 * len(json.dumps(document, ensure_ascii=False))
 
 
 def test_shared_result_parts_still_fit_the_actual_read_file_envelope(tmp_path, monkeypatch):
@@ -266,7 +312,7 @@ def test_search_result_part_cannot_be_laundered_into_a_data_read(tmp_path, monke
                 if self.calls == 1:
                     copied = json.loads(messages[0]["content"].rsplit("\n", 1)[-1])
                     return LLMResponse(tool_calls=[ToolCallRequest(
-                        id="read-discovery", name="read_file", arguments={"path": copied[0]["parts"][0]})])
+                        id="read-discovery", name="read_file", arguments={"path": copied["receipts"][0]["parts"][0]})])
                 return LLMResponse(content="The business has operating risks and uncertain demand. [S1]")
 
             def close(self):

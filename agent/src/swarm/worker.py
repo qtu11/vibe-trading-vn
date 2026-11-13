@@ -34,7 +34,7 @@ from src.swarm.models import (
     SwarmTask,
     WorkerResult,
 )
-from src.swarm.context import EMERGENCY_HEADROOM, WorkerContext
+from src.swarm.context import EMERGENCY_HEADROOM, EMERGENCY_MIN_CHARS, WorkerContext
 from src.swarm.budget import SwarmBudgetExceeded, SwarmCallBudget
 from src.swarm.observations import current_observations, NON_EVIDENCE_TOOLS
 from src.tools import build_swarm_registry
@@ -938,6 +938,8 @@ def _run_worker_impl(
                 tool_defs,
                 target_tokens=max(1, int(token_limit * EMERGENCY_HEADROOM)),
                 include_pending=True,
+                min_chars=EMERGENCY_MIN_CHARS,
+                short_marker=True,
             )
             if rescued:
                 _emit(event_callback, "worker_context_emergency_compaction",

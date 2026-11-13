@@ -81,8 +81,8 @@ def test_real_research_team_reads_shared_sources_and_resumes_one_run(tmp_path, m
                     call = ToolCallRequest(id="actual-read", name="read_url", arguments={})
                 else:
                     observations = json.loads(system.rsplit("\n", 1)[-1])
-                    source_ids.append(observations[0]["source_ids"])
-                    document = observations[0]["source_documents"][0]
+                    source_ids.append(observations["receipts"][0]["source_ids"])
+                    document = observations["documents"][0]
                     call = ToolCallRequest(id="actual-read", name="read_file",
                                            arguments={"path": document["full_text_path"], "max_chars": 7000})
                 return LLMResponse(tool_calls=[call])

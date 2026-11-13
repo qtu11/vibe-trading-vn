@@ -37,6 +37,15 @@ COMPACT_HEADROOM = 0.6
 #: against a 102,400 limit: its whole task was lost to a size check.
 EMERGENCY_HEADROOM = 0.5
 
+#: Smallest result an emergency compaction may offload.
+#:
+#: The normal pass skips results under a tenth of the delivery limit, but a
+#: transcript made of dozens of small results still overflows: on the live
+#: TCB review that killed the domain analyst, all 78 tool results were under
+#: 1,000 characters, so the emergency pass had nothing it was allowed to
+#: remove.
+EMERGENCY_MIN_CHARS = 200
+
 
 def _result_marker(paths: list[str]) -> str:
     """Marker for an offloaded tool result the model may still need."""
@@ -45,6 +54,17 @@ def _result_marker(paths: list[str]) -> str:
         'Use read_file on these parts in order to recover it; do not refetch external '
         'data just because its earlier result was moved out of context.'
     )
+
+
+def _short_marker(paths: list[str]) -> str:
+    """Compact marker for an emergency offload.
+
+    The ordinary marker explains how to recover the result, which costs more
+    characters than a small result holds: offloading a 600-character result
+    with it would free almost nothing. An emergency pass needs the bytes, not
+    the explanation.
+    """
+    return f'[Worker context result moved: {json.dumps(paths)}]'
 
 
 def _file_marker(paths: list[str]) -> str:
@@ -77,7 +97,11 @@ class WorkerContext:
             env_window=cfg.agent_tuning.vibe_trading_context_window,
         )
         self.max_tokens = cfg.agent_tuning.vibe_trading_context_max_tokens
-        self.meter = ContextMeter()
+        # The swarm worker owns one compaction layer, so it needs the
+        # provider's real tokenization to compact before the request is
+        # rejected: a local chars/4 estimate was 2x optimistic on the
+        # Vietnamese research prompts that killed two roles.
+        self.meter = ContextMeter(learn_ratio=True)
         self.artifact_dir = artifact_dir.resolve()
         self.can_read_files = can_read_files
         self.pending: set[str] = set()
@@ -106,6 +130,8 @@ class WorkerContext:
         *,
         target_tokens: int | None = None,
         include_pending: bool = False,
+        min_chars: int | None = None,
+        short_marker: bool = False,
     ) -> list[dict[str, Any]]:
         """Offload only old results needed to get below the pressure threshold.
 
@@ -119,6 +145,15 @@ class WorkerContext:
                 carried yet. Only an emergency pass may do this: the fresh
                 batch is normally protected, but a prompt over the hard limit
                 has to give something up or the whole task is lost.
+            min_chars: Smallest result worth offloading. The normal pass skips
+                results below a tenth of the delivery limit, because saving a
+                tiny result costs more than it saves. An emergency pass lowers
+                the floor: a transcript made of many small results still
+                overflows, and each of them is bytes the worker no longer has
+                to carry.
+            short_marker: Leave a compact marker instead of the full recovery
+                instruction. An emergency pass needs the bytes, and the full
+                marker is longer than a small result holds.
 
         Returns:
             Receipts for results successfully saved to disk. An unavailable
@@ -139,6 +174,7 @@ class WorkerContext:
             target = max(1, int(trigger * COMPACT_HEADROOM))
         else:
             target = max(1, int(target_tokens))
+        floor = TOOL_RESULT_LIMIT // 10 if min_chars is None else max(1, int(min_chars))
         receipts = []
         for message in messages:
             if self.tokens(messages, tools) <= target:
@@ -151,7 +187,7 @@ class WorkerContext:
                     or content.startswith(_OFFLOADED_FILE)):
                 continue
             digest = hashlib.sha256(content.encode()).hexdigest()
-            if len(content) < TOOL_RESULT_LIMIT // 10:
+            if len(content) < floor:
                 continue
             try:
                 paths = self._save_result(redact_tool_result(content), digest)
@@ -159,7 +195,8 @@ class WorkerContext:
                 logger.warning('Could not preserve worker context result', exc_info=True)
                 continue
             marker = (
-                _file_marker(paths) if message.get('name') == 'read_file'
+                _short_marker(paths) if short_marker
+                else _file_marker(paths) if message.get('name') == 'read_file'
                 else _result_marker(paths)
             )
             if len(content) <= len(marker):

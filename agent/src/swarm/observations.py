@@ -22,6 +22,30 @@ NON_EVIDENCE_TOOLS = frozenset({
 })
 
 
+#: Document fields a worker needs in its prompt: where the text is and how
+#: complete it is. The digests and the duplicate artifact path stay in the
+#: stored receipt for the ledger.
+_PROMPT_DOCUMENT_FIELDS = (
+    "source",
+    "requested_url",
+    "text_path",
+    "full_text_path",
+    "coverage",
+    "coverage_id",
+)
+
+#: Source identity fields a worker needs to cite a source.
+_PROMPT_SOURCE_FIELDS = (
+    "id",
+    "title",
+    "url",
+    "publisher",
+    "tier",
+    "published_at",
+    "data_effective_at",
+)
+
+
 def _write_bytes(path: Path, data: bytes, root: Path) -> None:
     if not path.resolve().is_relative_to(root.resolve()):
         raise ValueError("Observation artifact escapes its workspace")
@@ -102,7 +126,18 @@ class SwarmObservations:
             return result
 
     def prepare(self, artifact_dir: Path) -> str:
-        """Copy shared results into this worker's sandbox, without widening it."""
+        """Copy shared results into this worker's sandbox, without widening it.
+
+        The prompt view is deliberately slimmer than the stored receipt: the
+        full receipts keep every path, digest and source record for the
+        ledger, but repeating them per tool call cost a downstream role more
+        than half of its context window (114,486 characters of shared
+        observations on a live TCB review, mostly duplicated paths, digests and
+        source records). The prompt keeps what a role needs to read the
+        evidence — the tool, the parts to read, the source IDs, and the
+        document paths with their coverage — and lists each source and each
+        document once.
+        """
         with self._lock:
             receipts = deepcopy(self._receipts)
             for receipt in receipts:
@@ -133,7 +168,79 @@ class SwarmObservations:
                     "Use only the assigned source IDs. Read the listed parts with read_file before relying "
                     "on details omitted by upstream prose. Model reports and their invented refs are not sources.\n"
                     "For long text use read_file(offset=0,max_chars=7000), follow next_offset until null.\n"
-                    + json.dumps(receipts, ensure_ascii=False))
+                    "Paths below are relative to this task's workspace, so pass them to read_file as they are.\n"
+                    + json.dumps(self._prompt_view(receipts, artifact_dir), ensure_ascii=False))
+
+    @staticmethod
+    def _relative_path(path: str, base: Path) -> str:
+        """Render a workspace path relative to the task root when possible."""
+        try:
+            return Path(path).resolve().relative_to(base.resolve()).as_posix()
+        except (ValueError, OSError):
+            return path
+
+    @classmethod
+    def _prompt_view(cls, receipts: list[dict[str, Any]], artifact_dir: Path) -> dict[str, Any]:
+        """Build the compact, de-duplicated payload shown to a worker."""
+        sources: dict[str, dict[str, Any]] = {}
+        documents: dict[str, dict[str, Any]] = {}
+        prompt_receipts: list[dict[str, Any]] = []
+        for receipt in receipts:
+            slim: dict[str, Any] = {"tool": receipt.get("tool")}
+            parts = [
+                cls._relative_path(str(part), artifact_dir)
+                for part in (receipt.get("parts") or [])
+            ]
+            if parts:
+                slim["parts"] = parts
+            if receipt.get("source_ids"):
+                slim["source_ids"] = receipt["source_ids"]
+            if receipt.get("evidence_count") is not None:
+                slim["evidence_count"] = receipt["evidence_count"]
+            refs: list[str] = []
+            for document in receipt.get("source_documents") or []:
+                trimmed = {
+                    field: document[field]
+                    for field in _PROMPT_DOCUMENT_FIELDS
+                    if document.get(field) is not None
+                }
+                for field in ("text_path", "full_text_path"):
+                    if trimmed.get(field):
+                        trimmed[field] = cls._relative_path(str(trimmed[field]), artifact_dir)
+                key = str(
+                    trimmed.get("coverage_id")
+                    or trimmed.get("text_path")
+                    or trimmed.get("full_text_path")
+                    or trimmed.get("source")
+                    or ""
+                )
+                if key in documents:
+                    refs.append(documents[key]["_key"])
+                    continue
+                trimmed["_key"] = key
+                documents[key] = trimmed
+                refs.append(key)
+            if refs:
+                slim["document_refs"] = refs
+            for source in receipt.get("sources") or []:
+                source_id = str(source.get("id") or "")
+                if source_id and source_id not in sources:
+                    sources[source_id] = {
+                        field: source[field]
+                        for field in _PROMPT_SOURCE_FIELDS
+                        if source.get(field) is not None
+                    }
+            prompt_receipts.append(slim)
+        catalogue = []
+        for document in documents.values():
+            entry = {key: value for key, value in document.items() if key != "_key"}
+            entry["key"] = document["_key"]
+            catalogue.append(entry)
+        return {
+            "sources": list(sources.values()),
+            "documents": catalogue,
+            "receipts": prompt_receipts,
+        }
 
     def trusted_read(self, arguments: dict, result: str, *, call_id: str = "shared-read") -> bool:
         """Credit only a real read of the unmodified server-copied evidence."""
