@@ -460,6 +460,50 @@ class ResearchReport(BaseModel):
                 pending.extend(value)
         return data
 
+    @model_validator(mode="before")
+    @classmethod
+    def complete_row_evidence(cls, data):
+        """Fill a row's missing cell evidence from the row's own attribution.
+
+        A financial table row names its sources; the per-cell evidence only
+        refines that attribution. A model that lists three cells and two
+        evidence entries is not fabricating anything, it is repeating one
+        source across the row — and the export refused the whole report for
+        it. On a live TCB run that shape alone cost the parent several export
+        rounds. The evidence validator still checks every cell's numbers
+        against the source that is named here, so nothing unverified slips
+        through: an unsupported figure is still rejected, with its cell named.
+        """
+        if not isinstance(data, dict):
+            return data
+        for table_key in ("financial_table", "peer_comparison", "valuation_scenarios"):
+            table = data.get(table_key)
+            if not isinstance(table, dict):
+                continue
+            rows = table.get("rows")
+            if not isinstance(rows, list):
+                continue
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                values = row.get("values")
+                cells = row.get("cell_evidence")
+                if not isinstance(values, list) or not isinstance(cells, list):
+                    continue
+                if len(cells) >= len(values):
+                    continue
+                source_ids = row.get("source_ids")
+                if not isinstance(source_ids, list) or not source_ids:
+                    continue
+                filler = {
+                    "source_ids": list(source_ids),
+                    "evidence_kind": row.get("evidence_kind") or "cited",
+                }
+                while len(cells) < len(values):
+                    cells.append(dict(filler))
+                row["cell_evidence"] = cells
+        return data
+
     @model_validator(mode="after")
     def validate_evidence(self):
         ids = [x.id for x in self.sources]

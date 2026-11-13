@@ -116,6 +116,18 @@ def completed_review(ledger: Any) -> dict[str, Any] | None:
     return None
 
 
+def _source_id_for_url(actual_sources: dict[str, Any], url: str) -> str:
+    """The ledger id of the page a URL came from, so a gap names what to drop."""
+    from src.agent.grounding.sources import canonical_url
+
+    try:
+        key = canonical_url(url)
+    except ValueError:
+        key = url
+    source = actual_sources.get(key)
+    return getattr(source, "source_id", "") if source is not None else ""
+
+
 def incomplete_documents(ledger: Any, urls: set[str]) -> list[dict[str, Any]]:
     from src.agent.grounding.sources import canonical_url
     from src.tools.source_documents import current_document_coverage, documents_for_run
@@ -141,6 +153,7 @@ def incomplete_documents(ledger: Any, urls: set[str]) -> list[dict[str, Any]]:
             coverage = current_document_coverage(document)
             if not coverage.get("complete"):
                 gaps.append({"url": url, "coverage": coverage,
+                             "source_id": _source_id_for_url(actual_sources, url),
                              "full_text_path": document.get("full_text_path"),
                              "coverage_id": document.get("coverage_id")})
         elif required:

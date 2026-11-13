@@ -98,6 +98,32 @@ def test_export_error_carries_the_numbers_each_source_contains(tmp_path):
     assert any(abs(number - 45.2) < 0.001 or abs(number - 45200) < 0.5 for number in numbers)
 
 
+def test_a_row_may_repeat_its_own_source_for_every_cell():
+    """A row that names one source does not have to restate it per cell.
+
+    The export used to reject the whole report when a row listed three cells
+    and two evidence entries. The evidence validator still checks every
+    cell's numbers against the source named here, so an unsupported figure
+    is still rejected - with its cell named.
+    """
+    payload = sample()
+    payload["financial_table"] = {
+        "title": "Kết quả kinh doanh",
+        "columns": ["2024", "2025"],
+        "rows": [{
+            "label": "Doanh thu",
+            "values": ["45.200", "52.100"],
+            "source_ids": ["SIM01"],
+            "cell_evidence": [{"source_ids": ["SIM01"], "evidence_kind": "cited"}],
+        }],
+    }
+    report = ResearchReport.model_validate(payload)
+
+    row = report.financial_table.rows[0]
+    assert len(row.cell_evidence) == len(row.values)
+    assert row.cell_evidence[1].source_ids == ["SIM01"]
+
+
 def test_numeric_display_cells_are_accepted_as_strings():
     """A number written where a display string belongs must not cost a retry.
 

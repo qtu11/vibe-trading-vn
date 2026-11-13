@@ -59,6 +59,9 @@ class ExportResearchReportTool(BaseTool):
                     " Use financial_table for period/currency/unit/consolidation-aligned results. "
                     "financial_table.columns is an array of strings and rows use {label, values:[display strings], "
                     "cell_evidence:[{source_ids,evidence_kind}]} with one evidence entry per value. "
+                    "Every number you write must be a number the cited source actually contains "
+                    "(the collected_sources catalogue lists those numbers per source id) or a derived value "
+                    "declared with evidence_kind=derived, a methodology and its input_keys. "
                     "valuation_scenarios is {title, rows:[{case, assumptions, target_price, upside, source_ids, "
                     "evidence_kind, methodology}], source_ids, evidence_kind, methodology}, not a bare array. "
                     "target_price, upside and every table cell are display STRINGS (for example \"32.000 đ\" or "
@@ -227,7 +230,10 @@ class ExportResearchReportTool(BaseTool):
                 payload["collected_sources"] = exc.collected_sources
             if exc.normalization_warnings:
                 payload["already_repaired"] = exc.normalization_warnings
-            if exc.normalized_report is not None:
+            if exc.normalized_report is not None and exc.normalization_warnings:
+                # Only when the server actually changed something: the model
+                # already holds the payload it sent, and re-sending it on every
+                # failed attempt is what filled the parent's context.
                 payload["accepted_report"] = exc.normalized_report
             # Close the dead end the screenshot actually hit: unable to
             # export, the model tried to write the report JSON to a file with
@@ -258,6 +264,8 @@ _REPAIR_HINTS = {
     "EVIDENCE_VALIDATION_FAILED": (
         "Đối chiếu từng field_errors với collected_sources (các URL công cụ đã đọc trong phiên này): "
         "dùng đúng expected_url/source_id, hoặc đọc thêm nguồn chứa số đó trước khi xuất. "
+        "Mọi số trong báo cáo phải nằm trong collected_sources[].numbers của nguồn mà bạn trích dẫn; "
+        "số do bạn tự tính thì đặt evidence_kind=derived kèm methodology và input_keys. "
         "Sửa toàn bộ field_errors cùng lúc, giữ nguyên analysis_sections và chỉ thay số/nguồn sai; "
         "không xoá cả mục phân tích, không đoán URL và không đổi nhãn verified. "
         "Sửa accepted_report rồi gọi lại export_research_report; không thay bằng write_file PDF."
