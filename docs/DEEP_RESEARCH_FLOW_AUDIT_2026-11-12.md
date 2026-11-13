@@ -328,6 +328,57 @@ run_swarm result: 214.102 ký tự
    Đo trên payload thật: **214.102 → 165.931 ký tự (78%)**, và phần cha cần
    nằm ngay đầu.
 
+### 3.4 Bước cha: vòng lặp sửa export — nguyên nhân cơ học
+
+Ba lượt chạy liên tiếp cho thấy cùng một mẫu: swarm hoàn tất cả 4 vai, cha
+vẫn hết 80 lượt trong vòng sửa export. Lỗi đo được từ `tool-results` của
+từng lượt chạy:
+
+| Lỗi (nguyên văn) | Vì sao tốn lượt |
+|---|---|
+| `SCHEMA_VALIDATION_FAILED: Hàng 'Tổng thu nhập hoạt động (TOI)' cần chứng cứ cho từng ô` | Hàng đã nêu nguồn ở cấp hàng nhưng thiếu `cell_evidence` cho từng ô → cả báo cáo bị từ chối |
+| `SCHEMA_VALIDATION_FAILED: ... target_price: Input should be a valid string (x3)` | Model truyền **số** cho ô chuỗi → mỗi lần sửa tốn một lượt LLM |
+| `EVIDENCE_VALIDATION_FAILED: Số liệu trong văn bản không có trong nguồn đã thu thập: overview (45.200)` | Lỗi gọi tên số sai **nhưng không cho biết nguồn có những số nào** → model đoán và sửa từng con số |
+| `EVIDENCE_VALIDATION_FAILED: URL không khớp nội dung nguồn đã thu thập: S1` | Model gán sai nguồn cho một câu chữ |
+| `SOURCE_READ_INCOMPLETE: Read the remaining source chunks or omit the incomplete source` | Lỗi chỉ đưa URL, model phải tự map URL → source_id |
+
+**Đã sửa** (`agent/src/reporting/`):
+
+1. Số ở ô hiển thị được nhận và chuyển thành chuỗi hiển thị của chính số đó
+   (không bịa đơn vị, không làm tròn) — mô tả tool cũng nói rõ.
+2. Hàng bảng thiếu `cell_evidence` được **điền bằng attribution cấp hàng** mà
+   hàng đó đã khai báo. Validator vẫn đối chiếu số của **từng ô** với nguồn
+   đó, nên số không có trong nguồn vẫn bị chặn — chỉ là lỗi *shape* biến mất.
+3. Lỗi bằng chứng **mang kèm số thực có trong từng nguồn** (`collected_sources[].numbers`),
+   nên một vòng sửa đủ đặt mọi con số thay vì mười vòng.
+4. Payload lỗi **không gửi lại cả báo cáo** cha vừa gửi (chỉ khi server thật sự
+   chuẩn hoá mới trả `accepted_report`) — bản sao 20–40K ký tự mỗi lần fail là
+   thứ làm đầy context của cha và mất trạng thái.
+5. Lỗi "nguồn chưa đọc hết" ghi rõ **source_id** cần bỏ.
+
+Không có bước nào trong số này nới lỏng cổng bằng chứng: số không có trong
+nguồn vẫn bị từ chối, nguồn chưa đọc hết vẫn bị chặn, `verified` vẫn không
+được tự gán.
+
+### 3.5 Kết quả các lượt chạy thật
+
+| Lượt chạy | Swarm (4 vai) | Thời gian swarm | Bước cha |
+|---|---|---|---|
+| 1 (gốc) | critique **chết** 104.887 token | 39 phút | chưa tới |
+| 2 | analysis **chết** 103.648 token | 19 phút | chưa tới |
+| 3 | **4/4 xong** | 46 phút | hết lượt: số cho ô chuỗi |
+| 4 | **4/4 xong** | 51 phút | hết lượt: đọc receipt theo phần |
+| 5 | **4/4 xong** | 46 phút | hết lượt (50): đọc receipt theo phần |
+| 6 | editing **chết** `token_limit` | 50 phút | — |
+| 7 | **4/4 xong** | 38 phút | hết lượt (80): lỗi bằng chứng |
+| 8 | **4/4 xong** | 38 phút | hết lượt (80): lỗi bằng chứng |
+| 9 | **4/4 xong** | 49 phút | đang chạy |
+
+Sau các sửa, swarm **ổn định**: 4/4 ở các lượt 3, 4, 5, 7, 8, 9; vai
+`critical_reviewer` (chết ở lượt 1) hoàn thành với 7–22 lượt; vai
+`research_editor` (chết ở lượt 6) nén **3 lần** thay vì 14; không còn lượt cứu
+vãn nào phải kích hoạt.
+
 ---
 
 ## 4. Giao diện: 5 lỗi khiến người dùng hiểu sai
