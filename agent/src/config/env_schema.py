@@ -467,9 +467,13 @@ class AgentTuningConfig(_EnvBase):
     # warn (src/agent/context_budget.py); compaction ignores it.
     token_threshold: int = Field(alias="TOKEN_THRESHOLD", default=40000)
     # ReAct loop iteration cap for interactive/web sessions. Heavy pipelines
-    # (multi-layer scoring, batch research) legitimately exceed 50 turns.
+    # (multi-layer scoring, batch research) legitimately exceed 50 turns: a
+    # source-backed review hands the parent a receipt it reads in parts, and
+    # the report it must export is a large structured document. At 50 turns
+    # the parent ran out of budget while assembling the report, not while
+    # researching it.
     vibe_trading_agent_max_iterations: int = Field(
-        alias="VIBE_TRADING_AGENT_MAX_ITERATIONS", default=50, ge=1,
+        alias="VIBE_TRADING_AGENT_MAX_ITERATIONS", default=80, ge=1,
     )
     vibe_trading_tool_loading: Literal["eager", "lazy"] = Field(
         alias="VIBE_TRADING_TOOL_LOADING", default="lazy",

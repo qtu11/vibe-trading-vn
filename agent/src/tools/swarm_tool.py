@@ -716,9 +716,20 @@ class SwarmTool(BaseTool):
                         documents[key] = {**document, "coverage": current_document_coverage(document)}
                 # These copies live in the parent sandbox; child workspace paths are not readable there.
                 payload["source_documents"] = list(documents.values())
-                payload["evidence_parts"] = list(dict.fromkeys(
-                    part for observation in shared for part in observation.get("parts", [])
-                ))
+                from src.swarm.observations import NON_EVIDENCE_TOOLS
+
+                # Only the evidence tools' own bytes are handed over: a
+                # search-result page is not evidence, and every part listed
+                # here is one more part the parent would have to read.
+                payload["evidence_parts"] = [
+                    _relative_to_run(part, _parent_run_dir(owner))
+                    for part in dict.fromkeys(
+                        part
+                        for observation in shared
+                        if observation.get("tool") not in NON_EVIDENCE_TOOLS
+                        for part in observation.get("parts", [])
+                    )
+                ]
                 payload = _order_for_the_parent(payload, run_dir=_parent_run_dir(owner))
                 return json.dumps(payload, ensure_ascii=False)
             return result
@@ -813,6 +824,12 @@ def _format_result(
     return json.dumps(result, ensure_ascii=False, indent=2)
 
 
+#: How much of a role's own summary the parent receives. The editor's full
+#: analysis is handed over as `final_report`; the other roles' summaries are
+#: working material the parent cites through the source list.
+TASK_SUMMARY_EXCERPT = 2_000
+
+
 def _parent_run_dir(owner: Any) -> Path | None:
     """The parent request's run directory, where shared copies live."""
     run_dir = getattr(owner, "run_dir", None)
@@ -842,7 +859,14 @@ def _order_for_the_parent(payload: dict[str, Any], *, run_dir: Path | None = Non
     analysis appears twice (as `final_report` and as the last task's summary)
     and every shared evidence path is written in full. The parent reads the
     result in parts, so what sits at the front decides whether it finds the
-    citable sources at all.
+    citable sources at all - and a parent that cannot cite them fails the
+    release gate with SOURCE_CITATIONS_REQUIRED.
+
+    Reading every part is worse: the receipt was split into 17 parts and the
+    parent spent one iteration per part, so it ran out of turns before it
+    ever reached the export. The parent's input is the editor's report and
+    the source list; the raw tool outputs behind them are the team's working
+    material and stay in the ledger.
     """
     final_report = payload.get("final_report") or ""
     tasks = payload.get("tasks")
@@ -857,6 +881,8 @@ def _order_for_the_parent(payload: dict[str, Any], *, run_dir: Path | None = Non
                 # The same text sits in `final_report`; keeping it twice
                 # doubled the parent's prompt for nothing.
                 task = {key: value for key, value in task.items() if key != "summary"}
+            elif isinstance(summary, str) and len(summary) > TASK_SUMMARY_EXCERPT:
+                task = {**task, "summary": summary[:TASK_SUMMARY_EXCERPT] + " …"}
             trimmed.append(task)
         payload = {**payload, "tasks": trimmed}
     documents = payload.get("source_documents")
@@ -876,9 +902,9 @@ def _order_for_the_parent(payload: dict[str, Any], *, run_dir: Path | None = Non
                 if isinstance(document, dict)
             ],
         }
-    parts = payload.get("evidence_parts")
-    if isinstance(parts, list):
-        payload = {**payload, "evidence_parts": [_relative_to_run(part, run_dir) for part in parts]}
+    # The raw tool outputs are the research team's working material: the
+    # parent cites sources, not their bytes, and the server keeps them in the
+    # ledger and in the shared observations.
     order = (
         "status", "wait_budget_exhausted", "run_id", "preset", "final_report",
         "_sources", "tasks", "token_usage", "error", "source_documents",

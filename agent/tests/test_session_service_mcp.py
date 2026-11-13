@@ -31,7 +31,7 @@ class _DummyAgentLoop:
         return {"status": "completed"}
 
 
-@pytest.mark.parametrize(("configured_cap", "expected_cap"), [(None, 50), ("73", 73)])
+@pytest.mark.parametrize(("configured_cap", "expected_cap"), [(None, 80), ("73", 73)])
 def test_run_with_agent_keeps_event_loop_responsive_during_registry_build(
     monkeypatch,
     tmp_path: Path,
