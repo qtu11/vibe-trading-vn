@@ -521,7 +521,7 @@ class DocReaderTool(BaseTool):
                 "description": "PDF only: minimum text chars per page before OCR is triggered. Default 50.",
                 "default": 50,
             },
-            "offset": {"type": "integer", "minimum": 0, "default": 0, "description": "Character offset from next_offset; read all chunks to complete source coverage."},
+            "offset": {"type": "integer", "minimum": 0, "default": 0, "description": "Character offset from next_offset, or from coverage.first_uncovered_offset when a range was skipped; read all chunks to complete source coverage."},
             "max_chars": {"type": "integer", "minimum": 1, "maximum": 50000, "default": 15000, "description": "Upper bound per text chunk; actual JSON delivery budget may return fewer characters."},
         },
         "required": ["file_path"],

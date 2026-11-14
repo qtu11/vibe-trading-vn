@@ -35,6 +35,28 @@ export const EXECUTION_PHASES: ExecutionPhaseDefinition[] = [
   { id: "reporting", labelKey: "execution.phases.reporting", descriptionKey: "execution.phases.reportingHint" },
 ];
 
+/**
+ * Tools whose phase is decided by their exact name.
+ *
+ * The word "research" appears inside "export_research_report", and "search"
+ * appears inside "research", so the pattern rules filed the report export
+ * under data collection: the panel showed the finished document as part of
+ * the gathering stage and the reporting stage stayed empty.
+ */
+const EXACT_PHASES: Record<string, ExecutionPhaseId> = {
+  export_research_report: "reporting",
+  render_shadow_report: "reporting",
+  report_audit: "verification",
+  get_research_reports: "collection",
+  research_papers: "collection",
+  vietnam_research: "collection",
+  search_broker_reports: "collection",
+  run_research_autopilot: "research",
+  run_research_council: "research",
+  scheduled_research: "research",
+  read_run_artifact: "reporting",
+};
+
 const PHASE_RULES: Array<{ id: ExecutionPhaseId; pattern: RegExp }> = [
   {
     // The deep-research review team is one long blocking call. Filing it
@@ -56,7 +78,9 @@ const PHASE_RULES: Array<{ id: ExecutionPhaseId; pattern: RegExp }> = [
   },
   {
     id: "collection",
-    pattern: /(market_data|read_url|read_document|read_file|web_search|parallel_web_search|concurrent_scraper|screen_market|ticker|quote|candle|orderbook|funding|open_interest|filing|news|profile|screener|fred|iwencai|fund_flow|dragon|northbound|margin|block_trade|shareholder|lockup|sector|options_chain|financial_statement|fundamentals|trading_|get_forex|vietnam_research|fetch|search|bash)/,
+    // "search" is spelled out tool by tool: as a bare word it matched the
+    // "search" inside "research" and filed the report export here.
+    pattern: /(market_data|read_url|read_document|read_file|web_search|search_symbol|parallel_web_search|parallel_search|session_search|concurrent_scraper|screen_market|ticker|quote|candle|orderbook|funding|open_interest|filing|news|profile|screener|fred|iwencai|fund_flow|dragon|northbound|margin|block_trade|shareholder|lockup|sector|options_chain|financial_statement|fundamentals|trading_|get_forex|vietnam_research|fetch|search_|bash)/,
   },
   {
     id: "modeling",
@@ -70,6 +94,8 @@ const PHASE_RULES: Array<{ id: ExecutionPhaseId; pattern: RegExp }> = [
 
 export function classifyToolPhase(tool: string): ExecutionPhaseId {
   const normalized = (tool || "").toLowerCase();
+  const exact = EXACT_PHASES[normalized];
+  if (exact) return exact;
   for (const rule of PHASE_RULES) {
     if (rule.pattern.test(normalized)) return rule.id;
   }
@@ -89,12 +115,20 @@ export interface ExecutionPhaseGroup {
   errors: number;
 }
 
-/** Merge a phase's calls into a single status. */
+/**
+ * Merge a phase's calls into a single status.
+ *
+ * The phase's outcome is its last call. A stage that failed a few times and
+ * then succeeded is done - the failures it recovered from stay visible as the
+ * error count next to the phase. Marking it "error" because of an earlier
+ * failure made a finished stage look broken: on a live run the report stage
+ * failed four exports and then produced the file, and the panel stayed red.
+ */
 function phaseStatus(steps: ToolCallEntry[]): PhaseStatus {
+  if (steps.length === 0) return "pending";
   if (steps.some((step) => step.status === "running")) return "running";
-  if (steps.some((step) => step.status === "error")) return "error";
-  if (steps.length > 0) return "done";
-  return "pending";
+  const last = steps[steps.length - 1];
+  return last?.status === "error" ? "error" : "done";
 }
 
 function stepElapsedMs(step: ToolCallEntry): number {

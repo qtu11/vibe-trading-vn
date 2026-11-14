@@ -17,6 +17,28 @@ from src.security.scanner import neutralize_special_tokens, with_security_warnin
 _LOCK = threading.RLock()
 _DOCUMENTS: dict[str, dict[str, Any]] = {}
 
+# The published coverage is a summary, not the full history: a document read
+# in many small chunks would otherwise grow the tool payload without telling
+# the reader anything new.
+_MAX_COVERED_RANGES = 24
+
+
+def _first_uncovered_offset(merged: list[tuple[int, int]], total: int) -> int | None:
+    """The first character the reader still owes, or None when nothing is owed.
+
+    ``merged`` holds the sorted, non-overlapping intervals already delivered.
+    The reader needs the start of the first hole: reading from the end of the
+    last chunk (the old behaviour) hands back text that was already read.
+    """
+    if total <= 0:
+        return None
+    cursor = 0
+    for start, end in merged:
+        if start > cursor:
+            return cursor
+        cursor = max(cursor, end)
+    return cursor if cursor < total else None
+
 
 def _owner(run_dir: str | Path | None = None) -> Path:
     ledger = current_grounding.get()
@@ -51,7 +73,8 @@ def persist_document(*, source: str, content_type: str, content_bytes: bytes,
     cov = dict(coverage or {})
     extraction_complete = cov.get("extraction_complete", cov.get("complete", bool(full_text.strip()))) is True
     cov.update(extraction_complete=extraction_complete, total_chars=len(full_text),
-               text_delivery_complete=False, complete=False, returned_range={"start": 0, "end": 0})
+               text_delivery_complete=False, complete=False, returned_range={"start": 0, "end": 0},
+               covered_ranges=[], first_uncovered_offset=0, chars_remaining=len(full_text))
     cov["status"] = "partial" if full_text else "blocked"
     descriptor = {"source": source, "url": source, "content_type": content_type,
                   "artifact_path": str(artifact), "text_path": str(text_path),
@@ -69,8 +92,13 @@ def persist_document(*, source: str, content_type: str, content_bytes: bytes,
                 descriptor["coverage_id"] = key
                 if requested_url:
                     prior["requested_url"] = requested_url
+                # The delivery-derived fields belong to the reader that already
+                # delivered those characters. Copying the fresh (empty) ones
+                # would erase the recorded progress of the same document.
                 prior["coverage"].update({name: value for name, value in cov.items()
-                                          if name not in {"returned_range", "text_delivery_complete", "complete", "status"}})
+                                          if name not in {"returned_range", "text_delivery_complete",
+                                                          "complete", "status", "covered_ranges",
+                                                          "first_uncovered_offset", "chars_remaining"}})
                 descriptor["coverage"] = deepcopy(prior["coverage"])
                 _DOCUMENTS.pop(key)
                 _DOCUMENTS[key] = entry
@@ -112,7 +140,15 @@ def current_document_coverage(document: dict[str, Any]) -> dict[str, Any]:
 
 
 def record_source_delivery(document: dict[str, Any], *, offset: int, returned_chars: int) -> dict[str, Any]:
-    """Credit only the exact character interval emitted by a trusted reader."""
+    """Credit only the exact character interval emitted by a trusted reader.
+
+    The coverage also carries where the reader is *missing* something. On a
+    live TCB run the parent read four documents to their last byte yet the
+    export still refused them: the merged coverage had holes, but only the
+    last chunk was published, so "read the rest" pointed at an offset that
+    was already read and no chunk was ever owed. The next unread offset and
+    the number of unread characters now travel with the coverage.
+    """
     with _LOCK:
         entry = _entry(document)
         if entry is None:
@@ -130,8 +166,13 @@ def record_source_delivery(document: dict[str, Any], *, offset: int, returned_ch
                 merged.append((a, b))
         entry["ranges"] = merged
         delivered = bool(total and merged == [(0, total)])
+        gap = _first_uncovered_offset(merged, total)
+        read_chars = sum(b - a for a, b in merged)
         cov.update(returned_range={"start": start, "end": end}, text_delivery_complete=delivered,
-                   complete=cov["extraction_complete"] and delivered)
+                   complete=cov["extraction_complete"] and delivered,
+                   covered_ranges=[[a, b] for a, b in merged[:_MAX_COVERED_RANGES]],
+                   first_uncovered_offset=gap,
+                   chars_remaining=max(0, total - read_chars))
         cov["status"] = "complete" if cov["complete"] else ("partial" if total else "blocked")
         return {**document, "coverage": deepcopy(cov)}
 

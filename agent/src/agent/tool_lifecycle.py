@@ -25,6 +25,7 @@ from src.agent.tool_results import (
     _archive_backtest_result, _failure_code, _is_tool_success, _normalize_tool_run_dir,
 )
 from src.agent.result_artifacts import deliver_tool_result
+from src.agent.tool_progress import FAMILY_REMEDIES
 from src.tools.redaction import redact_payload, redact_tool_result
 
 logger = logging.getLogger("src.agent.loop")
@@ -251,14 +252,16 @@ class ToolCallLifecycle:
             # catches repairs of the same failure class without new evidence.
             family_code = self._tool_progress.blocked_family(tc.name)
             if family_code is not None:
+                remedy = FAMILY_REMEDIES.get(family_code)
                 failed_result = json.dumps(
                     {
                         "status": "error",
                         "skipped": True,
                         "reason": (
                             f"{tc.name} đã lặp lỗi {family_code} đến giới hạn thử lại mà chưa có kết quả mới. "
-                            "Hãy kiểm tra schema hoặc thu thập dữ liệu còn thiếu bằng công cụ khác trước "
-                            "khi thử lại với đầu vào đã sửa; nếu không thể, nêu rõ phần chưa hoàn thành."
+                            + (remedy if remedy else
+                               "Hãy kiểm tra schema hoặc thu thập dữ liệu còn thiếu bằng công cụ khác trước "
+                               "khi thử lại với đầu vào đã sửa; nếu không thể, nêu rõ phần chưa hoàn thành.")
                         ),
                     },
                     ensure_ascii=False,

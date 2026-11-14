@@ -46,6 +46,18 @@ FAILURE_TOOL_BLOCK_THRESHOLD = 6
 TERMINAL_ERROR_CODES = frozenset({
     "statement_source_not_configured",
 })
+#: What to do when one failure family runs out of repair budget. The generic
+#: sentence told the model to "check the schema", which is the wrong move for
+#: a read that never finished: the fix is to read the range that is still
+#: owed, or to drop that source and its claims and export what is proven.
+FAMILY_REMEDIES = {
+    "SOURCE_READ_INCOMPLETE": (
+        "Các tài liệu bạn trích dẫn chưa được đọc hết. Đọc nốt đúng khoảng còn "
+        "thiếu theo next_step (offset là ký tự đầu tiên còn nợ, không phải cuối "
+        "lần đọc trước), hoặc bỏ các nguồn đó cùng mọi kết luận lấy từ chúng khỏi "
+        "báo cáo rồi xuất lại. Không sửa lại payload y như cũ."
+    ),
+}
 #: What the user can do next, whatever stalled: #1363's case was an artifact
 #: the agent could not find, where only the exact path helps.
 _NEXT_STEP = (

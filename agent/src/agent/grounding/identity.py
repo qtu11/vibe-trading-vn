@@ -524,7 +524,9 @@ class _IdentityMixin:
                 message=(
                     "A canonical, non-conflicting identity was not locked before this "
                     "assistant tool-call batch started. A resolver result from this same "
-                    "batch cannot be consumed."
+                    "batch cannot be consumed. Call the resolver on its own first, wait "
+                    "for its result, then call this tool in a later batch with the "
+                    "symbol the resolver returned."
                 ),
                 symbols=symbols,
             )

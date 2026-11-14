@@ -341,12 +341,12 @@ class WebReaderTool(BaseTool):
     """Web reader tool."""
 
     name = "read_url"
-    description = "Read public HTML or PDF sources. Preserves raw/full extracted text. Follow next_offset through all chunks; a saved source is not proof all text was read. Google News redirect wrappers are resolved to the publisher automatically. Dynamic pages may use third-party Jina."
+    description = "Read public HTML or PDF sources. Preserves raw/full extracted text. Follow next_offset through all chunks; a saved source is not proof all text was read. After a re-read or a skipped range, source_document.coverage.first_uncovered_offset names the character range still owed - read from there. Google News redirect wrappers are resolved to the publisher automatically. Dynamic pages may use third-party Jina."
     parameters = {
         "type": "object",
         "properties": {
             "url": {"type": "string", "description": "URL of the web page to read"},
-            "offset": {"type": "integer", "minimum": 0, "default": 0, "description": "Character offset supplied by next_offset; continue until null."},
+            "offset": {"type": "integer", "minimum": 0, "default": 0, "description": "Character offset supplied by next_offset, or by coverage.first_uncovered_offset when a range was skipped; continue until the coverage reports complete."},
             "max_chars": {"type": "integer", "minimum": 1, "maximum": 50000, "default": 8000, "description": "Upper bound per chunk; actual JSON delivery budget may return fewer characters."},
             "no_cache": {
                 "type": "boolean",

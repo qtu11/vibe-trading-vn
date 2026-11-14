@@ -24,7 +24,7 @@ from src.tools.doc_reader_tool import read_document
 from src.tools.parallel_web_tools import ConcurrentScraperTool
 from src.tools.read_file_tool import ReadFileTool
 from src.tools.scraper import ScrapeResult
-from src.tools.source_documents import current_document_coverage, document_result, persist_document
+from src.tools.source_documents import current_document_coverage, document_result, persist_document, record_source_delivery
 
 
 URL = "https://issuer.example/filing"
@@ -254,6 +254,137 @@ def test_wrapper_citation_without_tracking_query_matches_the_read(ledger):
 
     assert canonical_url(wrapper) == canonical_url(untracked)
     assert incomplete_documents(ledger, {untracked}) == []
+
+
+def test_skipped_range_is_reported_as_the_first_offset_still_owed(ledger):
+    """A hole in the delivered text must be named, not the end of the last chunk.
+
+    On a live TCB run the parent read four documents to their last byte and
+    the export still refused them: the reader had skipped a range, the merged
+    coverage had a hole, and the next offset handed out was the end of the
+    last chunk - already read. The model could only guess offsets and never
+    finished. The gap now travels with the coverage.
+    """
+    url = "https://cafef.vn/dhcd-techcombank.chn"
+    text = "A" * 4000 + "B" * 4000
+    document = persist_document(
+        source=url, content_type="text/html", content_bytes=text.encode("utf-8"),
+        full_text=text, coverage={"extraction_complete": True}, run_dir=ledger.run_dir,
+    )
+    # Read the head and the tail, skipping the middle.
+    record_source_delivery(document, offset=0, returned_chars=4000)
+    record_source_delivery(document, offset=6000, returned_chars=2000)
+
+    coverage = current_document_coverage(document)
+    assert coverage["text_delivery_complete"] is False
+    assert coverage["first_uncovered_offset"] == 4000
+    assert coverage["chars_remaining"] == 2000
+    assert coverage["covered_ranges"] == [[0, 4000], [6000, 8000]]
+
+    ledger.ingest_tool_result(tool_name="read_url", arguments={"url": url},
+                              result=json.dumps({"status": "ok", "url": url,
+                                                 "source_document": document}),
+                              call_id="partial-read", success=True)
+
+    gaps = incomplete_documents(ledger, {url})
+    assert len(gaps) == 1
+    gap = gaps[0]
+    assert gap["next_step"] is not None
+    assert gap["next_step"]["arguments"]["offset"] == 4000
+    assert gap["next_step"]["chars_remaining"] == 2000
+    assert gap["reading_will_not_help"] is False
+
+
+def test_cited_page_that_was_never_read_gets_a_read_call(ledger):
+    """A cited URL with no snapshot is a page that was never read.
+
+    The live run cited a Yahoo Finance endpoint it had never fetched; the
+    gate reported it with no next step, so the model could only guess like it
+    did for the half-read pages. Reading it from the start is the fix.
+    """
+    url = "https://query1.finance.yahoo.com/v8/finance/chart/TCB.VN?interval=1d"
+    ledger.ingest_tool_result(tool_name="web_search", arguments={"query": "TCB.VN"},
+                              result=json.dumps({"status": "ok", "results": [
+                                  {"url": url, "title": "TCB.VN price history", "snippet": "..."},
+                              ]}),
+                              call_id="search-tcb", success=True)
+    ledger.user_message = "Phân tích cổ phiếu TCB và xuất báo cáo"
+
+    gaps = incomplete_documents(ledger, {url})
+    assert len(gaps) == 1
+    gap = gaps[0]
+    assert gap["coverage"]["reason"] == "no_trusted_source_read"
+    assert gap["next_step"] is not None
+    assert gap["next_step"]["tool"] == "read_url"
+    assert gap["next_step"]["arguments"]["url"] == url
+    assert gap["reading_will_not_help"] is False
+
+
+def test_following_the_published_gap_unblocks_the_export(ledger, monkeypatch):
+    """The published gap is enough to finish the document and export it.
+
+    This is the deadlock a live TCB run hit: the reader skipped a range, the
+    export refused the document, and the offset handed out was the end of the
+    last chunk - already read. The model could only guess offsets. Following
+    the published gap must finish the document and let the export through.
+    """
+    url = "https://cafef.vn/dhcd-techcombank.chn"
+    text = "A" * 4000 + "B" * 4000
+    document = persist_document(
+        source=url, content_type="text/html", content_bytes=text.encode("utf-8"),
+        full_text=text, coverage={"extraction_complete": True}, run_dir=ledger.run_dir,
+    )
+    # The head and the tail arrived; the middle was skipped.
+    record_source_delivery(document, offset=0, returned_chars=4000)
+    record_source_delivery(document, offset=6000, returned_chars=2000)
+    ledger.ingest_tool_result(tool_name="read_url", arguments={"url": url},
+                              result=json.dumps({"status": "ok", "url": url,
+                                                 "source_document": document}),
+                              call_id="partial-read", success=True)
+
+    calls = _allow_renderer(monkeypatch)
+    export = json.loads(ExportResearchReportTool().execute(report=_report(ledger), formats=["docx"]))
+    assert export["error"]["code"] == "SOURCE_READ_INCOMPLETE"
+    assert calls == []
+
+    gap = incomplete_documents(ledger, {url})[0]
+    step = gap["next_step"]
+    assert step["tool"] == "read_url"
+    # Read the range the gate asked for.
+    record_source_delivery(document, offset=step["arguments"]["offset"],
+                           returned_chars=2000)
+
+    assert current_document_coverage(document)["complete"] is True
+    assert incomplete_documents(ledger, {url}) == []
+    export = json.loads(ExportResearchReportTool().execute(report=_report(ledger), formats=["docx"]))
+    assert export["ok"] is True
+    assert len(calls) == 1
+
+
+def test_document_whose_every_character_was_read_is_not_offered_a_next_step(ledger):
+    """Reading more cannot help when the reader already has the whole text.
+
+    The extraction - not the delivery - was incomplete, so the claim has to
+    be dropped. The gap entry says so instead of handing out a dead offset.
+    """
+    url = "https://issuer.example/report.chn"
+    text = "Quarterly statement text."
+    document = persist_document(
+        source=url, content_type="text/html", content_bytes=text.encode("utf-8"),
+        full_text=text, coverage={"extraction_complete": False}, run_dir=ledger.run_dir,
+    )
+    # Every delivered character arrived; the extraction itself was partial.
+    record_source_delivery(document, offset=0, returned_chars=len(text))
+
+    ledger.ingest_tool_result(tool_name="read_url", arguments={"url": url},
+                              result=json.dumps({"status": "ok", "url": url,
+                                                 "source_document": document}),
+                              call_id="whole-read", success=True)
+
+    gaps = incomplete_documents(ledger, {url})
+    assert len(gaps) == 1
+    assert gaps[0]["next_step"] is None
+    assert gaps[0]["reading_will_not_help"] is True
 
 
 def test_redirected_scraper_source_cannot_bypass_read_gate_via_requested_url(ledger, monkeypatch):

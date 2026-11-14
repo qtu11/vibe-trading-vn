@@ -140,27 +140,58 @@ def _next_read_step(
     the parent cited two pages it had read 20% of, and spent 22 export
     attempts editing the report instead of reading the rest: nothing told it
     which offset to continue from, nor how much was left.
+
+    The offset used to be the end of the last chunk read. That is wrong when
+    the reader skipped a hole: the next offset pointed into text that was
+    already delivered, the document could never complete, and the same four
+    documents were reported as "read only in part" with no way forward. The
+    coverage now publishes the first offset still owed.
     """
     if not isinstance(coverage, dict):
         return None
     total = int(coverage.get("total_chars") or 0)
-    returned = coverage.get("returned_range") or {}
-    end = int(returned.get("end") or 0)
-    remaining = max(0, total - end)
+    if "first_uncovered_offset" in coverage:
+        gap = coverage.get("first_uncovered_offset")
+    else:
+        # A snapshot taken before the coverage published its hole: fall back to
+        # the end of the last chunk that was delivered.
+        returned = coverage.get("returned_range") or {}
+        gap = int(returned.get("end") or 0)
+    if gap is None:
+        # The reader owes nothing. Anything still missing is the extraction,
+        # not the delivery, so reading more cannot fix it.
+        return None
+    offset = max(0, int(gap))
+    remaining = int(coverage.get("chars_remaining") or 0) or max(0, total - offset)
     if remaining <= 0:
         return None
     tool = getattr(source, "tool", "") if source is not None else ""
     if tool == "read_document" and document and document.get("full_text_path"):
         return {
             "tool": "read_document",
-            "arguments": {"path": document.get("full_text_path"), "offset": end},
+            "arguments": {"path": document.get("full_text_path"), "offset": offset},
             "chars_remaining": remaining,
         }
     return {
         "tool": "read_url",
-        "arguments": {"url": url, "offset": end},
+        "arguments": {"url": url, "offset": offset},
         "chars_remaining": remaining,
     }
+
+
+def _unread_next_step(url: str, source: Any) -> dict[str, Any]:
+    """The call that starts reading a source that was never read.
+
+    A cited URL that has no snapshot at all is a different failure from a
+    half-read one: it was never read, so the fix is to read it from the
+    start. The gate used to report it without a next step, which left the
+    model guessing alongside the genuinely half-read documents.
+    """
+    if url.startswith("doc://"):
+        return {"tool": "read_document", "arguments": {"path": url[len("doc://"):]},
+                "chars_remaining": None}
+    return {"tool": "read_url", "arguments": {"url": url, "offset": 0},
+            "chars_remaining": None}
 
 
 def incomplete_documents(ledger: Any, urls: set[str]) -> list[dict[str, Any]]:
@@ -187,20 +218,29 @@ def incomplete_documents(ledger: Any, urls: set[str]) -> list[dict[str, Any]]:
         if document is not None:
             coverage = current_document_coverage(document)
             if not coverage.get("complete"):
+                next_step = _next_read_step(
+                    coverage, url, document,
+                    actual_sources.get(url_key(url)),
+                )
                 gaps.append({"url": url, "coverage": coverage,
                              "source_id": _source_id_for_url(actual_sources, url),
                              "full_text_path": document.get("full_text_path"),
                              "coverage_id": document.get("coverage_id"),
-                             "next_step": _next_read_step(
-                                 coverage, url, document,
-                                 actual_sources.get(url_key(url)),
-                             )})
+                             "next_step": next_step,
+                             # No next step means reading cannot finish this
+                             # document: the reader already has every
+                             # character, so the claim has to be dropped.
+                             "reading_will_not_help": next_step is None})
         elif required:
             source = actual_sources.get(url_key(url))
             if source is None or source.tool in {"web_search", "parallel_web_search", "get_stock_news", "get_research_reports", "read_url", "concurrent_scraper", "read_document"}:
-                gaps.append({"url": url, "coverage": {"status": "blocked", "complete": False,
-                             "extraction_complete": False, "text_delivery_complete": False,
-                             "reason": "no_trusted_source_read"}})
+                gaps.append({"url": url,
+                             "coverage": {"status": "blocked", "complete": False,
+                              "extraction_complete": False, "text_delivery_complete": False,
+                              "reason": "no_trusted_source_read"},
+                             "source_id": _source_id_for_url(actual_sources, url),
+                             "next_step": _unread_next_step(url, source),
+                             "reading_will_not_help": False})
     return gaps
 
 
@@ -225,9 +265,14 @@ def research_release_error(ledger: Any, *, content: str = "", report: dict | Non
         return {
             "code": "SOURCE_READ_INCOMPLETE",
             "message": (
-                "Each listed document was read only in part. Continue it with the "
-                "next_step call given for it (read_url/read_document with that offset) "
-                "until it is whole, or drop that source and its claims from the report."
+                "Each listed document was read only in part. For every document "
+                "with a next_step, make that exact call and repeat until the "
+                "document reports complete. next_step.arguments.offset is the "
+                "first character still owed - it is NOT the end of your last "
+                "chunk, and it is 0 with a null chars_remaining for a page you "
+                "never read at all. For a document whose reading_will_not_help "
+                "is true, no further read can complete it: drop that source "
+                "and every claim taken from it."
             ),
             "documents": gaps,
         }
