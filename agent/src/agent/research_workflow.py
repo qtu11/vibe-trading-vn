@@ -166,12 +166,20 @@ def _next_read_step(
     if remaining <= 0:
         return None
     tool = getattr(source, "tool", "") if source is not None else ""
-    if tool == "read_document" and document and document.get("full_text_path"):
-        return {
-            "tool": "read_document",
-            "arguments": {"path": document.get("full_text_path"), "offset": offset},
-            "chars_remaining": remaining,
-        }
+    if tool == "read_document" or url.startswith("doc://"):
+        # The argument is ``file_path``, and it must be the document the model
+        # already opened - not the extracted text under the run directory.
+        # Reading the extracted text would create a *second* document with
+        # its own coverage, so the original would never complete.
+        file_path = (document or {}).get("source") or ""
+        if not file_path and url.startswith("doc://"):
+            file_path = url[len("doc://"):]
+        if file_path:
+            return {
+                "tool": "read_document",
+                "arguments": {"file_path": file_path, "offset": offset},
+                "chars_remaining": remaining,
+            }
     return {
         "tool": "read_url",
         "arguments": {"url": url, "offset": offset},
@@ -188,7 +196,7 @@ def _unread_next_step(url: str) -> dict[str, Any]:
     model guessing alongside the genuinely half-read documents.
     """
     if url.startswith("doc://"):
-        return {"tool": "read_document", "arguments": {"path": url[len("doc://"):]},
+        return {"tool": "read_document", "arguments": {"file_path": url[len("doc://"):]},
                 "chars_remaining": None}
     return {"tool": "read_url", "arguments": {"url": url, "offset": 0},
             "chars_remaining": None}

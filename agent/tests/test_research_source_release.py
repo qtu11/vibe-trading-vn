@@ -295,6 +295,39 @@ def test_skipped_range_is_reported_as_the_first_offset_still_owed(ledger):
     assert gap["reading_will_not_help"] is False
 
 
+def test_a_local_document_is_reopened_with_its_own_argument_name(ledger):
+    """The instruction for a local document has to be callable as it stands.
+
+    The step named ``read_document`` with a ``path`` argument the tool does
+    not accept, and it pointed at the extracted text under the run directory:
+    reading that file would create a second document with its own coverage,
+    so the original could never complete.
+    """
+    path = ledger.run_dir / "attachment.txt"
+    text = "A" * 4000 + "B" * 4000
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    doc_url = "doc://" + path.as_posix()
+    document = persist_document(
+        source=str(path), requested_url=doc_url, content_type="text/plain",
+        content_bytes=text.encode("utf-8"),
+        full_text=text, coverage={"extraction_complete": True}, run_dir=ledger.run_dir,
+    )
+    record_source_delivery(document, offset=0, returned_chars=2000)
+    record_source_delivery(document, offset=4000, returned_chars=2000)
+    ledger.ingest_tool_result(tool_name="read_document", arguments={"file_path": str(path)},
+                              result=json.dumps({"status": "ok", "file": path.name, "text": "A"}),
+                              call_id="doc-read", success=True)
+
+    gaps = incomplete_documents(ledger, {doc_url})
+    assert len(gaps) == 1
+    step = gaps[0]["next_step"]
+    assert step["tool"] == "read_document"
+    # The tool's own argument name, and the document the model opened.
+    assert step["arguments"]["file_path"] == str(path)
+    assert step["arguments"]["offset"] == 2000
+
+
 def test_cited_page_that_was_never_read_gets_a_read_call(ledger):
     """A cited URL with no snapshot is a page that was never read.
 

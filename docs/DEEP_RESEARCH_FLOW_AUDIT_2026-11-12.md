@@ -530,6 +530,50 @@ quán — tất cả đều sửa và có test:
 | Cột ĐẦU RA hiện **"**Bản dữ liệu đủ kém bằng kiếm chín..."** | Văn bản của model bị cắt giữa từ, ký hiệu markdown lộ ra | Gỡ ký hiệu markdown + cắt tại ranh giới từ |
 | Danh sách giai đoạn ghi "Triệu tập đội `deep_research_review`" rồi "Triệu tập đội `swarm-2026...`" | Cùng một đội | Lượt resume không mang `preset_name` → nay mang theo |
 
+### 4.8 Bế tắc export: `SOURCE_READ_INCOMPLETE` không bao giờ có lối ra
+
+Lượt chạy TCB trong app **thất bại**, không ra file. Chuỗi đo được từ trace
+và `tool-results/*.json`:
+
+| Bước | Bằng chứng |
+|---|---|
+| Export bị từ chối 4 lần | `export_research_report` → `SOURCE_READ_INCOMPLETE` (iter 36, 42, 48, 65) |
+| Cổng không đưa ra lệnh đọc tiếp | `documents[].next_step = null` cho **cả 4 tài liệu**, trong khi `coverage.text_delivery_complete = false` |
+| Model chỉ còn đoán offset | `read_url` với offset 5794 / 9285 / 12334 / 12338 / 12344 / 17000 / 10600… rồi `source_unreachable` (offset vượt độ dài) |
+| Ngân sách sửa cạn → tool bị khoá | 4 lỗi cùng nhóm ≥ `FAILURE_FAMILY_BLOCK_THRESHOLD` |
+| Run kết thúc sai lý do | `research_workflow_incomplete: SOURCE_CITATIONS_REQUIRED` — trong khi thực tế là **chưa có file nào được xuất** |
+
+**Nguyên nhân gốc**: cổng tính `next_step` từ `coverage.returned_range.end`
+— tức **cuối lần đọc cuối cùng**. Nhưng điều kiện "đọc đủ" là
+`merged == [(0, total)]`: phải phủ hết đoạn, không được có lỗ hổng. Khi
+người đọc bỏ sót một đoạn (rất dễ xảy ra: context của cha bị nén và mất
+dấu vết vị trí đã đọc), `returned_range.end == total_chars` → `remaining = 0`
+→ **không còn lệnh đọc nào**, trong khi tài liệu vẫn thiếu.
+
+**Sửa**: coverage nay công bố `covered_ranges`, `first_uncovered_offset`
+(ký tự đầu tiên còn nợ) và `chars_remaining`; cổng export dùng đúng offset
+đó; trang chưa từng đọc thì được lệnh đọc từ đầu; trang đã đọc hết mà
+phần trích xuất thiếu thì đánh dấu `reading_will_not_help` để bỏ nguồn.
+
+Dựng lại bằng **đúng số liệu của lượt chạy thật**:
+
+| Tài liệu | `total_chars` | Cổng cũ | Cổng mới |
+|---|---|---|---|
+| cafef.vn/…-techcombank | 14.254 | `next_step: null` | `read_url offset=6000`, còn 3.285 ký tự |
+| tapchikinhtetaichinh.vn/… | 17.764 | `next_step: null` | `read_url offset=6000`, còn 6.344 ký tự |
+| thuonghieucongluan.vn/loi-nhuan | 10.932 | `next_step: null` | `read_url offset=6000`, còn 284 ký tự |
+| thuonghieucongluan.vn/tang-von | 7.797 | `next_step: null` | `read_url offset=6000`, còn 424 ký tự |
+
+Ba lỗi đi kèm trong cùng lượt chạy:
+
+| Lỗi | Sửa |
+|---|---|
+| Hết ngân sách sửa → bảo "kiểm tra schema" | Bảo đọc nốt khoảng còn nợ **hoặc bỏ nguồn đó** rồi xuất phần đã chứng minh |
+| `identity_required` không nói làm gì | Nói rõ: gọi resolver một mình trước, rồi gọi tool dữ liệu ở lượt sau |
+| `statement_source_not_configured` không nêu mã | Nêu mã và nói mọi statement/period của mã đó đều fail như nhau |
+| Giai đoạn "Báo cáo" đỏ cả run dù đã xuất xong | Trạng thái giai đoạn theo **lượt gọi cuối**; số lỗi vẫn hiện bên cạnh |
+| `export_research_report` bị xếp vào "Thu thập dữ liệu" | "re**search**" chứa "search" → nay có bảng tra tên chính xác |
+
 ---
 
 ## 5. Kết quả kiểm chứng
