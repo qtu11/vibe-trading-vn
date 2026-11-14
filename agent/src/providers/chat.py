@@ -263,7 +263,7 @@ def _is_no_stream_chunk_error(exc: Exception) -> bool:
     return isinstance(exc, ValueError) and "no generation chunks" in str(exc).lower()
 
 
-_DSML_BAR = r"(?:\|\||｜｜)"
+_DSML_BAR = r"(?:\|\||｜｜|\||｜)"
 _DSML_TAG = rf"{_DSML_BAR}\s*DSML\s*{_DSML_BAR}"
 _DSML_TOOL_CALLS_RE = re.compile(
     rf"<\s*{_DSML_TAG}\s*tool_calls\s*>(?P<body>.*?)"
@@ -281,7 +281,50 @@ _DSML_PARAMETER_RE = re.compile(
     re.DOTALL,
 )
 _DSML_ATTR_RE = re.compile(r"""([A-Za-z_][\w:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
-_DSML_PREFIXES = ("<||dsml||tool_calls", "<｜｜dsml｜｜tool_calls")
+#: Both the ASCII and the fullwidth bar spellings, one or two bars wide.
+#: A model that emits a single bar around the tags used to defeat every
+#: pattern below: the tool call was not recognised, and the leftover closing
+#: tag landed inside the argument value - a report's source URL ended as
+#: "…/press-release.pdf</｜DSML｜", which then failed the evidence gate.
+_DSML_PREFIXES = (
+    "<||dsml||tool_calls",
+    "<｜｜dsml｜｜tool_calls",
+    "<|dsml|tool_calls",
+    "<｜dsml｜tool_calls",
+)
+
+#: A tool-call tag the model left at the end of an argument value.
+#:
+#: The tag may be complete ("</｜｜DSML｜｜parameter>") or cut short
+#: ("</｜DSML｜"). The attribute part is only consumed when whitespace
+#: follows the tag name, so a tag without its ">" cannot swallow the rest of
+#: the value.
+_DSML_TAIL_RE = re.compile(rf"<\s*/?\s*{_DSML_TAG}(?:\s+[^<>]*)?>?\s*$")
+
+#: Any tool-call tag inside an argument value.
+#:
+#: The closing tag can land in the middle of a value, not only at its end: a
+#: report's source URL became "…/press-release.pdf</｜DSML｜" because the
+#: model's stray tag sat inside the JSON string. Markup is never data in a
+#: tool-call argument, so it is removed wherever it appears.
+_DSML_MARKUP_RE = re.compile(rf"<\s*/?\s*{_DSML_TAG}(?:\s+[^<>]*)?>?")
+
+
+def _strip_dsml_tail(value: str) -> str:
+    """Remove the tool-call markup the model left inside an argument.
+
+    The closing tag of the block can land inside the last argument value when
+    the model mixes bar spellings, or in the middle of a value when it closes
+    a block early. The value then carries markup into the tool (a source URL
+    became "…/press-release.pdf</｜DSML｜"), and every later check reads that
+    as part of the data.
+    """
+    text = _DSML_MARKUP_RE.sub("", value)
+    previous = None
+    while previous != text:
+        previous = text
+        text = _DSML_TAIL_RE.sub("", text)
+    return text.strip()
 
 
 def _parse_dsml_attrs(raw: str) -> dict[str, str]:
@@ -333,7 +376,9 @@ def _parse_dsml_tool_calls(content: Any) -> list[ToolCallRequest]:
                 param_attrs = _parse_dsml_attrs(param.group("attrs"))
                 param_name = param_attrs.get("name", "").strip()
                 if param_name:
-                    arguments[param_name] = html.unescape(param.group("body")).strip()
+                    arguments[param_name] = _strip_dsml_tail(
+                        html.unescape(param.group("body"))
+                    )
 
             tool_calls.append(
                 ToolCallRequest(
@@ -734,6 +779,11 @@ class ChatLLM:
         content = _text_content(ai_message.content)
         dsml_tool_calls = [] if native_tool_calls else _parse_dsml_tool_calls(content)
         tool_calls = native_tool_calls or dsml_tool_calls
+        if native_tool_calls and _DSML_MARKUP_RE.search(content):
+            # The provider returned a native call and left the textual copy of
+            # the block in the content. Keeping it puts markup into the
+            # conversation on every turn and risks releasing it as an answer.
+            content = ""
 
         raw_finish_reason = (
             ai_message.response_metadata.get("finish_reason")

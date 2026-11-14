@@ -31,7 +31,16 @@ _REPAIRABLE_ERROR_CODES = frozenset({
     "INVALID_PAYLOAD",
     "INVALID_FORMAT",
     "MISSING_FORMATS",
+    # The export loop hit this code most often, and it was invisible to the
+    # repair budget: a run could rotate schema -> evidence -> incomplete
+    # source and never accumulate one family.
+    "SOURCE_READ_INCOMPLETE",
 })
+#: How many repair failures of one tool may accumulate before the tool is
+#: blocked, whatever failure class they belong to. A repair loop that rotates
+#: failure codes is still one loop: on a live TCB run the export was called
+#: six times with three different codes and never got closer to a file.
+FAILURE_TOOL_BLOCK_THRESHOLD = 6
 #: Missing capabilities make an identical retry unproductive; another
 #: issuer or source may still be available through the same tool.
 TERMINAL_ERROR_CODES = frozenset({
@@ -106,6 +115,10 @@ class ToolProgress:
         self.failed: dict[tuple[str, str], int] = {}
         self._failed_families: dict[tuple[str, str], int] = {}
         self._repair_issues: dict[tuple[str, str], frozenset[tuple[str, str]]] = {}
+        # Repair budget per tool, whatever failure class the rounds rotate
+        # through, and the last code seen for that tool.
+        self._tool_repairs: dict[str, int] = {}
+        self._tool_repair_codes: dict[str, str] = {}
         self._observations: set[tuple[str, str | None, str]] = set()
         self._new_observation = False
         self._context_restored = False
@@ -150,6 +163,10 @@ class ToolProgress:
                         self._failed_families[family] = 0
                         self._new_observation = True
                 self._failed_families[family] = self._failed_families.get(family, 0) + 1
+                # One budget per tool, not per failure class: a repair loop
+                # that rotates codes must not escape the repair budget.
+                self._tool_repairs[name] = self._tool_repairs.get(name, 0) + 1
+                self._tool_repair_codes[name] = code
             elif code in TERMINAL_ERROR_CODES:
                 # A missing capability for this payload must not block another issuer/source.
                 if key is not None:
@@ -160,6 +177,8 @@ class ToolProgress:
             self.failed.clear()
             self._failed_families.clear()
             self._repair_issues.clear()
+            self._tool_repairs.clear()
+            self._tool_repair_codes.clear()
         if not is_readonly and key is None:
             self._new_observation = True
             return
@@ -279,6 +298,10 @@ class ToolProgress:
         for (tool, code), count in self._failed_families.items():
             if tool == name and count >= FAILURE_FAMILY_BLOCK_THRESHOLD:
                 return code
+        # No single class exhausted its budget, but the tool as a whole did:
+        # a repair loop that rotates failure classes is still one loop.
+        if self._tool_repairs.get(name, 0) >= FAILURE_TOOL_BLOCK_THRESHOLD:
+            return self._tool_repair_codes.get(name)
         return None
 
     def finish_iteration(self) -> bool:

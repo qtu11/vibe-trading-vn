@@ -1503,7 +1503,7 @@ class AgentLoop(ToolCallLifecycle):
             return (
                 "[REPORT DELIVERY] The attempted research export has not delivered these formats: "
                 + ", ".join(sorted(missing))
-                + ". Repair the existing accepted_report/field_errors and collected evidence, then call "
+                + ". Repair the existing payload using field_errors and collected evidence, then call "
                 "export_research_report while tools are available. A final prose answer is not file delivery. "
                 "Do not substitute write_file/edit_file or invent artifact IDs. If the evidence cannot be repaired, "
                 "explain the exact missing inputs and unavailable formats."

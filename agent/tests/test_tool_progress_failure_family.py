@@ -69,6 +69,32 @@ def test_different_error_codes_are_separate_families():
     assert progress.blocked_family("export_research_report") == "SCHEMA_VALIDATION_FAILED"
 
 
+def test_a_repair_loop_that_rotates_failure_classes_is_still_bounded():
+    """Rotating the failure code must not buy the loop more rounds.
+
+    On a live TCB run the export was called six times with three different
+    failure classes - schema, evidence, incomplete source - and no class
+    reached its own budget, so the loop ran until the iteration cap.
+    """
+    from src.agent.tool_progress import FAILURE_TOOL_BLOCK_THRESHOLD
+
+    progress = ToolProgress()
+    codes = [
+        "SCHEMA_VALIDATION_FAILED",
+        "EVIDENCE_VALIDATION_FAILED",
+        "SOURCE_READ_INCOMPLETE",
+    ]
+    for index in range(FAILURE_TOOL_BLOCK_THRESHOLD):
+        progress.record(
+            "export_research_report",
+            ("export_research_report", json.dumps({"report": {"n": index}})),
+            _failure(codes[index % len(codes)]),
+            success=False,
+            is_readonly=False,
+        )
+    assert progress.blocked_family("export_research_report") is not None
+
+
 def test_a_successful_mutation_clears_the_family():
     progress = ToolProgress()
     for index in range(FAILURE_FAMILY_BLOCK_THRESHOLD):

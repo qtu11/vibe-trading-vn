@@ -64,7 +64,9 @@ _FORCED_TEXT_TOOL_CALL_RE = re.compile(
     re.IGNORECASE,
 )
 _DSML_BAR_TOOL_CALL_RE = re.compile(
-    r"<\s*/?\s*[|\u2502\uFF5C]{2}\s*(?:dsml|tool_calls|invoke)\b",
+    # One or two bars: a model that mixes the spellings used to slip past
+    # this guard, and its markup was then released to the user as an answer.
+    r"<\s*/?\s*[|｜\u2502\uFF5C]{1,2}\s*(?:dsml|tool_calls|invoke)\b",
     re.IGNORECASE,
 )
 

@@ -148,9 +148,11 @@ class ExportResearchReportTool(BaseTool):
 
             release_error = research_release_error(ledger, report=report_dict)
             if release_error:
+                # No copy of the report: the model already holds the payload it
+                # sent, and a 20-40 KB duplicate on every failed attempt is
+                # what filled the parent's context during a repair loop.
                 return json.dumps({"ok": False, "status": "error", "error": release_error,
                                    "error_code": release_error["code"], "message": release_error["message"],
-                                   "accepted_report": report_dict,
                                    "collected_sources": _citable_sources(ledger)}, ensure_ascii=False)
             evidence_context = from_grounding_ledger(ledger) if ledger is not None else None
             job = service.create_job(report_data=report_dict, formats=requested_formats, evidence_context=evidence_context, minimum_pages=minimum_pages)
@@ -268,7 +270,8 @@ _REPAIR_HINTS = {
         "số do bạn tự tính thì đặt evidence_kind=derived kèm methodology và input_keys. "
         "Sửa toàn bộ field_errors cùng lúc, giữ nguyên analysis_sections và chỉ thay số/nguồn sai; "
         "không xoá cả mục phân tích, không đoán URL và không đổi nhãn verified. "
-        "Sửa accepted_report rồi gọi lại export_research_report; không thay bằng write_file PDF."
+        "Sửa payload rồi gọi lại export_research_report (dùng accepted_report nếu server đã chuẩn hoá); "
+        "không thay bằng write_file PDF."
     ),
     "INVALID_PAYLOAD": "Kiểm tra lại cấu trúc JSON của report trước khi gửi lại.",
     "INVALID_FORMAT": "formats chỉ nhận docx, pdf, pptx.",

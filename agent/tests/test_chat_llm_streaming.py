@@ -108,6 +108,72 @@ def test_parse_dsml_tool_call_content_as_structured_tool_call() -> None:
     assert response.finish_reason == "tool_calls"
 
 
+def test_parse_dsml_tool_call_with_single_bar_tags() -> None:
+    """A model may write the tool-call tags with one bar instead of two.
+
+    The parser only understood the double-bar spelling, so a single-bar call
+    was not recognised as a tool call at all: its markup was released as
+    prose, and the leftover closing tag landed inside the argument value.
+    """
+    content = (
+        '<｜DSML｜tool_calls>'
+        '<｜DSML｜invoke name="export_research_report">'
+        '<｜DSML｜parameter name="report">{"symbol": "TCB"}</｜DSML｜parameter>'
+        '</｜DSML｜invoke>'
+        '</｜DSML｜tool_calls>'
+    )
+
+    response = ChatLLM._parse_response(_FakeChunk(content=content))
+
+    assert len(response.tool_calls) == 1
+    assert response.tool_calls[0].name == "export_research_report"
+    assert response.tool_calls[0].arguments == {"report": '{"symbol": "TCB"}'}
+
+
+def test_dsml_closing_tag_never_stays_inside_an_argument_value() -> None:
+    """The tail of a tool call must not end up in the data it carries.
+
+    A report's source URL became "…/press-release.pdf</｜DSML｜", and every
+    later check read that as part of the URL.
+    """
+    content = (
+        '<｜｜DSML｜｜tool_calls>'
+        '<｜｜DSML｜｜invoke name="export_research_report">'
+        '<｜｜DSML｜｜parameter name="report">{"url": "https://issuer.example/a.pdf"}'
+        '</｜｜DSML｜｜parameter>'
+        '</｜｜DSML｜｜invoke>'
+        '</｜｜DSML｜｜tool_calls>'
+    )
+
+    response = ChatLLM._parse_response(_FakeChunk(content=content))
+
+    assert response.tool_calls[0].arguments["report"] == '{"url": "https://issuer.example/a.pdf"}'
+
+
+def test_dsml_markup_inside_an_argument_value_is_removed() -> None:
+    """A stray closing tag inside a value is markup, not data.
+
+    The model closed a block early and the tag landed inside the JSON string:
+    the source URL read "…/press-release.pdf</｜DSML｜" and the evidence gate
+    then failed on a URL no source could match.
+    """
+    content = (
+        '<｜｜DSML｜｜tool_calls>'
+        '<｜｜DSML｜｜invoke name="export_research_report">'
+        '<｜｜DSML｜｜parameter name="report">'
+        '{"url": "https://issuer.example/a.pdf</｜DSML｜", "symbol": "TCB"}'
+        '</｜｜DSML｜｜parameter>'
+        '</｜｜DSML｜｜invoke>'
+        '</｜｜DSML｜｜tool_calls>'
+    )
+
+    response = ChatLLM._parse_response(_FakeChunk(content=content))
+
+    assert response.tool_calls[0].arguments["report"] == (
+        '{"url": "https://issuer.example/a.pdf", "symbol": "TCB"}'
+    )
+
+
 def test_parse_dsml_tool_call_requires_pure_tool_call_payload() -> None:
     """Do not execute DSML examples embedded inside normal assistant text."""
     content = (

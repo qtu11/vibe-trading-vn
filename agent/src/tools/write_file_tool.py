@@ -118,7 +118,7 @@ class WriteFileTool(BaseTool):
                     "error_code": "EQUITY_REPORT_REQUIRES_ENGINE",
                     "error": "Equity research PDFs must use export_research_report; the generic PDF writer cannot bypass its evidence validation or branded layout.",
                     "required_tool": "export_research_report",
-                    "hint": "Repair the returned accepted_report/field_errors. Match source URLs to this run's collected sources, correct unsupported figures or mark missing inputs unavailable; never relabel sources as verified. Retry the structured export and deliver only its actual artifacts.",
+                    "hint": "Repair the returned field_errors and use only the numbers the collected sources contain. Match source URLs to this run's collected sources, correct unsupported figures or mark missing inputs unavailable; never relabel sources as verified. Retry the structured export and deliver only its actual artifacts.",
                 }, ensure_ascii=False)
             resolved.parent.mkdir(parents=True, exist_ok=True)
             artifact = {}
