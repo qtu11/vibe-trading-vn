@@ -517,6 +517,19 @@ sự kiện đến trễ làm vai đã fail hiện lại "Đang Chạy" (đúng 
 | `updateAgent` khớp bằng OR → task thứ hai của cùng một agent không bao giờ được cập nhật | Ưu tiên khớp chính xác theo `task_id` |
 | Re-render ~60Hz: `visibleTimelineRows` không memo, 8 dòng vai không memo | `useMemo` + `memo` cho `StatusPill`, `WideAgentRow`, `NarrowAgentCard` |
 
+### 4.7 Rà soát tính nhất quán của các giai đoạn hiển thị
+
+Ảnh chụp màn hình của một lượt chạy thật lộ ra 5 chỗ hiển thị không nhất
+quán — tất cả đều sửa và có test:
+
+| Hiển thị sai | Thực tế | Nguyên nhân |
+|---|---|---|
+| Vai trò xếp `domain_analyst, critical_reviewer, research_editor, source_analyst` | Thứ tự pipeline là `sources → analysis → critique → editing` | Lúc chụp lớp, `run.tasks` bị thay bằng danh sách file của store (sắp theo tên) → nay giữ thứ tự khai báo |
+| Cột THỜI GIAN hiện **"26m 60s"** | Vai chạy 27 phút | `Math.round(seconds % 60)` ra 60 → chuẩn hoá về 27m 00s |
+| Cột DỤNG CỤ hiện **"Llm:default"** | Vai đang suy luận bằng model của phiên | Worker báo `llm:<model>`; giao diện hiện tên model (12 locale) |
+| Cột ĐẦU RA hiện **"**Bản dữ liệu đủ kém bằng kiếm chín..."** | Văn bản của model bị cắt giữa từ, ký hiệu markdown lộ ra | Gỡ ký hiệu markdown + cắt tại ranh giới từ |
+| Danh sách giai đoạn ghi "Triệu tập đội `deep_research_review`" rồi "Triệu tập đội `swarm-2026...`" | Cùng một đội | Lượt resume không mang `preset_name` → nay mang theo |
+
 ---
 
 ## 5. Kết quả kiểm chứng
