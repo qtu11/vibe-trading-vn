@@ -237,6 +237,7 @@ export const SwarmStatusCard = memo(function SwarmStatusCard({ status }: Props) 
           agents={status.agents}
           emptyStatus={localizeStatus(status.status, t)}
           isActive={isActive}
+          model={status.model}
         />
       </div>
     </div>

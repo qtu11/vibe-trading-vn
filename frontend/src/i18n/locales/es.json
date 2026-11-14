@@ -1889,6 +1889,8 @@
     "expiresAt": "Vence {{time}}"
   },
   "swarmStatus": {
+      "modelNamed": "Modelo {{model}}",
+      "modelThinking": "Razonamiento del modelo",
     "agents": "{{done}}/{{total}} agentes",
     "layer": "Ronda {{current}} de {{total}}",
     "agent": "Agente",

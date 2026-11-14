@@ -1889,6 +1889,8 @@
     "expiresAt": "Hết hạn {{time}}"
   },
   "swarmStatus": {
+      "modelNamed": "Mô hình {{model}}",
+      "modelThinking": "Mô hình đang suy luận",
     "agents": "Đại lý xong {{done}}/{{total}}",
     "layer": "Vòng {{current}} của {{total}}",
     "agent": "Đại lý",

@@ -1849,6 +1849,8 @@
     "expiresAt": "Bitiş: {{time}}"
   },
   "swarmStatus": {
+      "modelNamed": "Model: {{model}}",
+      "modelThinking": "Model akıl yürütüyor",
     "agents": "{{done}}/{{total}} aracı",
     "layer": "Tur {{current}} / {{total}}",
     "agent": "Ajan",

@@ -12,6 +12,25 @@ type AnyRecord = Record<string, unknown>;
  */
 const MAX_TEXT_BUFFER = 4_000;
 
+/**
+ * Shorten an agent's own words for a one-line cell.
+ *
+ * The raw text is the model's markdown, so emphasis markers leaked into the
+ * table ("**Bản dữ liệu đủ kém...") and the cut landed mid-word. The
+ * markers are removed and the text is cut on a word boundary.
+ */
+export function previewText(value: string, limit = 160): string {
+  const cleaned = value
+    .replace(/[*_`]{1,3}/g, "")
+    .replace(/^#{1,6}\s*/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (cleaned.length <= limit) return cleaned;
+  const cut = cleaned.slice(0, limit);
+  const boundary = cut.lastIndexOf(" ");
+  return `${(boundary > limit * 0.6 ? cut.slice(0, boundary) : cut).trimEnd()}…`;
+}
+
 function asRecord(value: unknown): AnyRecord {
   return value && typeof value === "object" ? value as AnyRecord : {};
 }
@@ -319,7 +338,7 @@ export function applySwarmEvent(current: SwarmRunStatus, rawEvent: unknown): Swa
       const lines = buffer.split("\n").map((line) => line.trim()).filter(Boolean);
       const lastLine = lines.pop();
       if (!lastLine) return { ...agent, textBuffer: buffer };
-      return { ...agent, textBuffer: buffer, lastText: lastLine.slice(0, 160) };
+      return { ...agent, textBuffer: buffer, lastText: previewText(lastLine) };
     });
   }
 
@@ -350,7 +369,7 @@ export function applySwarmEvent(current: SwarmRunStatus, rawEvent: unknown): Swa
         ? Math.max(0, (eventTime - agent.startedAt) / 1000)
         : agent.elapsed_s,
       iterations: asNumber(data.iterations) ?? agent.iterations,
-      lastText: asString(data.summary) || agent.lastText,
+      lastText: previewText(asString(data.summary)) || agent.lastText,
       input_tokens: asNumber(data.input_tokens) ?? agent.input_tokens,
       output_tokens: asNumber(data.output_tokens) ?? agent.output_tokens,
       cache_read_tokens: asNumber(data.cache_read_tokens) ?? agent.cache_read_tokens,

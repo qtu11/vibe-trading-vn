@@ -1889,6 +1889,8 @@
     "expiresAt": "Kedaluwarsa {{time}}"
   },
   "swarmStatus": {
+      "modelNamed": "Model yang dipakai: {{model}}",
+      "modelThinking": "Penalaran model",
     "agents": "{{done}}/{{total}} Agent",
     "layer": "Putaran {{current}} dari {{total}}",
     "agent": "Agent",

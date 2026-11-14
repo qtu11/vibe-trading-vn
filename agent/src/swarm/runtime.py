@@ -772,7 +772,15 @@ class SwarmRuntime:
         per-task files are still the live source of truth.
         """
         try:
-            run.tasks = task_store.load_all()
+            live = {task.id: task for task in task_store.load_all()}
+            # Keep the pipeline order. load_all() returns the tasks sorted by
+            # file name, so replacing run.tasks with it put the review team in
+            # alphabetical order (analysis, critique, editing, sources) and the
+            # UI showed the roles backwards.
+            merged = [live.get(task.id, task) for task in run.tasks]
+            seen = {task.id for task in merged}
+            merged.extend(task for tid, task in live.items() if tid not in seen)
+            run.tasks = merged
             self._store.update_run(run)
         except Exception:
             logger.warning("Layer-boundary run.json sync failed", exc_info=True)

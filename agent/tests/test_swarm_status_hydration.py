@@ -67,6 +67,36 @@ def _run_async(coro):
     return asyncio.get_event_loop().run_until_complete(coro) if False else asyncio.run(coro)
 
 
+def test_layer_snapshot_keeps_the_pipeline_order_of_the_roles(tmp_path):
+    """run.json must keep the order the preset declares.
+
+    The snapshot replaced the run's tasks with the store's file listing,
+    which is sorted by file name, so a four-stage review was recorded as
+    analysis, critique, editing, sources - and the UI showed the roles
+    backwards.
+    """
+    store = SwarmStore(base_dir=tmp_path)
+    run = _base_run("r-order")
+    run.tasks = [
+        SwarmTask(id="sources", agent_id="analyst", prompt_template="a"),
+        SwarmTask(id="analysis", agent_id="analyst", prompt_template="b"),
+        SwarmTask(id="critique", agent_id="analyst", prompt_template="c"),
+        SwarmTask(id="editing", agent_id="analyst", prompt_template="d"),
+    ]
+    store.create_run(run)
+    task_store = TaskStore(store.run_dir(run.id))
+    for task in run.tasks:
+        task_store.save_task(task.model_copy(update={"status": TaskStatus.completed}))
+
+    runtime = rt.SwarmRuntime(store=store)
+    runtime._sync_run_tasks_snapshot(run, task_store)
+
+    reloaded = store.load_run(run.id)
+    assert [task.id for task in reloaded.tasks] == [
+        "sources", "analysis", "critique", "editing",
+    ]
+
+
 # ---------------------------------------------------------------------------
 # 1. hydrate_run
 # ---------------------------------------------------------------------------

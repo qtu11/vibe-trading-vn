@@ -1875,6 +1875,8 @@
     "expiresAt": "{{time}} に失効"
   },
   "swarmStatus": {
+      "modelNamed": "モデル {{model}}",
+      "modelThinking": "モデルの推論中",
     "agents": "{{done}}/{{total}} エージェント",
     "layer": "第 {{current}} ラウンド（全 {{total}} ラウンド）",
     "agent": "エージェント",

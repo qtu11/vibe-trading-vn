@@ -1875,6 +1875,8 @@
     "expiresAt": "تنتهي في {{time}}"
   },
   "swarmStatus": {
+      "modelNamed": "النموذج {{model}}",
+      "modelThinking": "استدلال النموذج",
     "agents": "{{done}}/{{total}} وكيل",
     "layer": "الجولة {{current}} من {{total}}",
     "agent": "الوكيل",

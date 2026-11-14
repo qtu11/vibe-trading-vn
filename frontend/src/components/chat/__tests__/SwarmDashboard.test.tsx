@@ -138,4 +138,41 @@ describe("SwarmDashboard", () => {
     expect(html).toContain("16m");
     expect(html).not.toContain(">3s<");
   });
+
+  it("never prints sixty seconds inside a minute", () => {
+    // 26m 60s was what the table showed for a role that ran 27 minutes.
+    const html = renderToStaticMarkup(
+      <SwarmDashboard
+        agents={[
+          {
+            agentId: "domain",
+            status: "done",
+            startedAt: Date.now() - 26 * 60 * 1000 - 59_600,
+            iterations: 3,
+          },
+        ]}
+      />,
+    );
+
+    expect(html).not.toContain("60s");
+  });
+
+  it("names the model instead of showing the raw tool marker", () => {
+    const html = renderToStaticMarkup(
+      <SwarmDashboard
+        agents={[
+          {
+            agentId: "source",
+            status: "running",
+            tool: "llm:default",
+            iterations: 2,
+          },
+        ]}
+        model="deepseek-v4.1-flash-1017"
+      />,
+    );
+
+    expect(html).not.toContain("Llm:default");
+    expect(html).toContain("deepseek-v4.1-flash-1017");
+  });
 });

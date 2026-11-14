@@ -1875,6 +1875,8 @@
     "expiresAt": "{{time}} 到期"
   },
   "swarmStatus": {
+      "modelNamed": "模型 {{model}}",
+      "modelThinking": "模型推理中",
     "agents": "{{done}}/{{total}} 个智能体",
     "layer": "第 {{current}}/{{total}} 轮",
     "agent": "智能体",

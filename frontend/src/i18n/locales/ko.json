@@ -1875,6 +1875,8 @@
     "expiresAt": "{{time}} 만료"
   },
   "swarmStatus": {
+      "modelNamed": "모델 {{model}}",
+      "modelThinking": "모델 추론 중",
     "agents": "{{done}}/{{total}} 에이전트",
     "layer": "{{total}}개 라운드 중 {{current}}번째",
     "agent": "에이전트",

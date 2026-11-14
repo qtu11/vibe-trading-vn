@@ -624,7 +624,12 @@ class AgentLoop(ToolCallLifecycle):
                         break
                     research_workflow["review_run_id"] = pending["run_id"]
                     call = ToolCallRequest(id=f"required-review-wait-{wait_index + 1}", name="run_swarm",
-                                           arguments={"run_id": pending["run_id"]})
+                                           # The preset travels with the resume
+                                           # so the stage list shows the same
+                                           # label for every "Triệu tập đội"
+                                           # entry instead of a bare run id.
+                                           arguments={"run_id": pending["run_id"],
+                                                      "preset_name": REVIEW_PRESET})
                     messages.append(context.format_assistant_tool_calls([call]))
                     self._process_tool_calls([call], context, messages, trace, react_trace, self._run_iteration)
                     receipt = completed_review(self._grounding)

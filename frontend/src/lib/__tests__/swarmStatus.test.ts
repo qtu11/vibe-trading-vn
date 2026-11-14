@@ -2,7 +2,31 @@ import {
   applySwarmEvent,
   buildSwarmStatusFromStarted,
   buildSwarmStatusFromToolResultPreview,
+  previewText,
 } from "../swarmStatus";
+
+describe("swarmStatus output preview", () => {
+  it("strips the model's markdown and cuts on a word boundary", () => {
+    // The table showed "**Bản dữ liệu đủ kém bằng kiếm chín..." - the
+    // emphasis markers leaked and the cut landed mid-word.
+    const source =
+      "**Bản dữ liệu** đủ kém bằng kiếm chứng, cần đọc thêm phần còn lại "
+      + "của báo cáo tài chính để đối chiếu với số liệu đã công bố trong "
+      + "báo cáo thường niên của ngân hàng trước khi kết luận.";
+    const preview = previewText(source);
+
+    expect(preview).not.toContain("**");
+    expect(preview.startsWith("Bản dữ liệu")).toBe(true);
+    expect(preview.endsWith("…")).toBe(true);
+    // The last word must be a whole word of the source, not a fragment.
+    const lastWord = preview.replace(/…$/, "").split(" ").pop() ?? "";
+    expect(source).toContain(` ${lastWord}`);
+  });
+
+  it("keeps a short line as it is", () => {
+    expect(previewText("Báo cáo đã được tạo.")).toBe("Báo cáo đã được tạo.");
+  });
+});
 
 describe("swarmStatus server timestamps", () => {
   it("leaves the run start unset until a server timestamp arrives", () => {

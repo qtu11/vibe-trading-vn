@@ -1889,6 +1889,8 @@
     "expiresAt": "انقضا در {{time}}"
   },
   "swarmStatus": {
+      "modelNamed": "مدل {{model}}",
+      "modelThinking": "استدلال مدل",
     "agents": "{{done}}/{{total}} ایجنت",
     "layer": "دور {{current}} از {{total}}",
     "agent": "ایجنت",

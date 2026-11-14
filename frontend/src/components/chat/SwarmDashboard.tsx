@@ -24,6 +24,8 @@ interface Props {
   agents: SwarmRunStatus["agents"];
   emptyStatus?: string;
   isActive?: boolean;
+  /** Model the run used, so the thinking phase can name it. */
+  model?: string | null;
 }
 
 const WIDE_GRID_COLUMNS =
@@ -41,9 +43,40 @@ function formatElapsed(
       value: seconds.toFixed(seconds < 10 ? 1 : 0),
     });
   }
-  const mins = Math.floor(seconds / 60);
-  const secs = Math.round(seconds % 60);
+  let mins = Math.floor(seconds / 60);
+  let secs = Math.round(seconds % 60);
+  if (secs === 60) {
+    // Rounding 59.6s must not print "26m 60s".
+    mins += 1;
+    secs = 0;
+  }
   return t("swarm.elapsed.minutesSeconds", { minutes: mins, seconds: secs });
+}
+
+/**
+ * The tool a role is using, in the reader's words.
+ *
+ * The worker reports its thinking phase as "llm:<model>", which read as
+ * "Llm:default" in the table. The model is named instead, and the phase
+ * itself is described.
+ */
+function formatToolName(
+  agent: SwarmAgentStatus,
+  t: ManifestTranslation,
+  model?: string | null,
+): string {
+  const tool = agent.tool ?? "";
+  if (tool.startsWith("llm:")) {
+    const named = tool.slice(4);
+    if (named && named !== "default") {
+      return t("swarmStatus.modelNamed", { model: named });
+    }
+    if (model) {
+      return t("swarmStatus.modelNamed", { model });
+    }
+    return t("swarmStatus.modelThinking");
+  }
+  return tool ? localizeToolName(tool, tool) : "-";
 }
 
 /**
@@ -175,10 +208,12 @@ function AgentTokens({
 const WideAgentRow = memo(function WideAgentRow({
   agent,
   isActive,
+  model,
   t,
 }: {
   agent: SwarmAgentStatus;
   isActive: boolean;
+  model?: string | null;
   t: ManifestTranslation;
 }) {
   const output = agent.error || agent.lastText || "-";
@@ -214,7 +249,7 @@ const WideAgentRow = memo(function WideAgentRow({
         role="cell"
         title={agent.tool || ""}
       >
-        {agent.tool ? localizeToolName(agent.tool, agent.tool) : "-"}
+        {formatToolName(agent, t, model)}
       </div>
       <div
         className="min-w-0 text-end font-mono text-[11px] text-muted-foreground"
@@ -253,10 +288,12 @@ const WideAgentRow = memo(function WideAgentRow({
 const NarrowAgentCard = memo(function NarrowAgentCard({
   agent,
   isActive,
+  model,
   t,
 }: {
   agent: SwarmAgentStatus;
   isActive: boolean;
+  model?: string | null;
   t: ManifestTranslation;
 }) {
   return (
@@ -286,7 +323,7 @@ const NarrowAgentCard = memo(function NarrowAgentCard({
       <div className="mt-2 flex min-w-0 items-center justify-between gap-3 font-mono text-[10px] text-muted-foreground">
         <span className="min-w-0 truncate" title={agent.tool || ""}>
           <span className="sr-only">{t("swarmStatus.tool")}</span>
-          {agent.tool ? localizeToolName(agent.tool, agent.tool) : "-"}
+          {formatToolName(agent, t, model)}
         </span>
         <AgentTokens
           agent={agent}
@@ -306,6 +343,7 @@ export const SwarmDashboard = memo(function SwarmDashboard({
   agents,
   emptyStatus,
   isActive = true,
+  model,
 }: Props) {
   const { t: typedT } = useTranslation();
   const t = typedT as unknown as ManifestTranslation;
@@ -372,6 +410,7 @@ export const SwarmDashboard = memo(function SwarmDashboard({
                 agent={agent}
                 isActive={isActive}
                 key={agentKey(agent)}
+                model={model}
                 t={t}
               />
             ))}
