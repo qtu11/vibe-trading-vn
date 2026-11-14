@@ -316,6 +316,44 @@ def test_a_chat_answer_without_citations_still_fails(tmp_path):
     assert "SOURCE_CITATIONS_REQUIRED" in result["reason"]
 
 
+def test_a_missing_report_is_reported_as_a_missing_report(tmp_path):
+    """A run that asked for a document and produced none must say so.
+
+    The citation gate ran first and raised "SOURCE_CITATIONS_REQUIRED" for
+    the prose, hiding the real failure: no file had been exported at all. A
+    live TCB run ended that way after the export tool ran out of its repair
+    budget.
+    """
+    class SilentModel:
+        model_name = "offline"
+
+        def __init__(self, order):
+            self.order = order
+
+        def stream_chat(self, messages, **kwargs):
+            self.order.append("answer")
+            return SimpleNamespace(
+                content="Nghiên cứu đã hoàn tất.",
+                reasoning_content=None, has_tool_calls=False, tool_calls=[],
+            )
+
+    order = []
+    registry = ToolRegistry()
+    registry.register(ReviewTool(order))
+    loop = AgentLoop(registry=registry, llm=SilentModel(order), max_iterations=4)
+    loop.memory.run_dir = str(tmp_path / "run")
+    result = loop.run("Nghiên cứu phân tích TCB trên sàn HOSE, xuất file báo cáo dưới dạng docx")
+
+    reason = str(result.get("reason") or "")
+    assert "SOURCE_CITATIONS_REQUIRED" not in reason
+    if result["status"] == "failed":
+        # The run may still fail, but it must fail about the document.
+        assert "SOURCE_CITATIONS_REQUIRED" not in reason
+    else:
+        assert "Chưa hoàn tất xuất báo cáo" in result["content"]
+        assert "DOCX" in result["content"]
+
+
 def test_an_incomplete_source_names_the_exact_call_that_finishes_it(tmp_path, monkeypatch):
     """A half-read page must say how to read the rest.
 

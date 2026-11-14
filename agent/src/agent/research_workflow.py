@@ -179,7 +179,7 @@ def _next_read_step(
     }
 
 
-def _unread_next_step(url: str, source: Any) -> dict[str, Any]:
+def _unread_next_step(url: str) -> dict[str, Any]:
     """The call that starts reading a source that was never read.
 
     A cited URL that has no snapshot at all is a different failure from a
@@ -239,7 +239,7 @@ def incomplete_documents(ledger: Any, urls: set[str]) -> list[dict[str, Any]]:
                               "extraction_complete": False, "text_delivery_complete": False,
                               "reason": "no_trusted_source_read"},
                              "source_id": _source_id_for_url(actual_sources, url),
-                             "next_step": _unread_next_step(url, source),
+                             "next_step": _unread_next_step(url),
                              "reading_will_not_help": False})
     return gaps
 

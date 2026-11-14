@@ -1107,6 +1107,17 @@ class AgentLoop(ToolCallLifecycle):
                         # citations, and failing the run here would hide a
                         # delivered file behind "failed".
                         release_error = None
+                    if (release_error
+                            and release_error.get("code") == "SOURCE_CITATIONS_REQUIRED"
+                            and missing_formats):
+                        # The document was never delivered. That is the
+                        # failure the user sees, and it is what the recovery
+                        # below is for. Failing the run on a missing citation
+                        # in the prose hid it: a live TCB run ended with
+                        # "research_workflow_incomplete: SOURCE_CITATIONS_REQUIRED"
+                        # while the actual problem was that no file had been
+                        # exported at all.
+                        release_error = None
                     if release_error:
                         if iteration < self.max_iterations and report_delivery_revisions < 2:
                             report_delivery_revisions += 1
