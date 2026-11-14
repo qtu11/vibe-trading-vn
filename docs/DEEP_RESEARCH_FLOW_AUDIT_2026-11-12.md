@@ -574,17 +574,33 @@ Ba lỗi đi kèm trong cùng lượt chạy:
 | Giai đoạn "Báo cáo" đỏ cả run dù đã xuất xong | Trạng thái giai đoạn theo **lượt gọi cuối**; số lỗi vẫn hiện bên cạnh |
 | `export_research_report` bị xếp vào "Thu thập dữ liệu" | "re**search**" chứa "search" → nay có bảng tra tên chính xác |
 
+### 4.9 Kiểm chứng bằng công cụ thật
+
+Dựng lại bằng `read_document` thật trên một tệp 32.400 ký tự, đọc lỗm
+(đầu + đuôi, bỏ giữa) rồi làm theo đúng lệnh `next_step`:
+
+| Lượt | offset | max_chars | Kết quả |
+|---|---|---|---|
+| 1 | 6.580 | 22.820 | còn 16.276 ký tự |
+| 2 | 13.124 | 16.276 | còn 9.733 ký tự |
+| 3 | 19.667 | 9.733 | còn 3.190 ký tự |
+| 4 | 26.210 | 3.190 | **`complete = true`** |
+
+Lượt chạy thật dùng ~20 lượt `read_url` với offset đoán mò (5794, 9285,
+12334, 12338, 12344, 17000, 10600…) và không bao giờ hoàn thành.
+
 ---
 
 ## 5. Kết quả kiểm chứng
 
 | Bộ kiểm thử | Kết quả |
 |---|---|
-| `test_swarm*.py` + integration + required workflow | **561 passed, 7 skipped** |
-| `test_swarm_context.py` | 14 passed, 1 skipped (gồm test mới khoá hành vi nén/cứu vãn/prompt) |
-| Frontend `vitest` (toàn bộ) | **1.190 passed, 0 failed** (5 lỗi `ModelRuntimeBar` có sẵn từ trước đã được sửa: test cũ khớp chuỗi liên tối nhiều phần tử với component đã tách nhãn/mức thành hai element) |
+| Backend — **A/B song song** (worktree `d94c7a05` vs `a12ec1e0`) | baseline: **117 failed / 21.859 passed / 4 errors**<br>sau sửa: **117 failed / 21.865 passed / 4 errors**<br>→ **0 lỗi mới, 0 lỗi biến mất** (so từng dòng `FAILED`/`ERROR`); 117 lỗi là tập lỗi có sẵn (font PDF Arabic, perf signal alignment, đếm preset…) |
+| Bộ test mới khoá bẫy export | `test_research_source_release.py` 23 passed (đọc lỗm → lệnh đọc đúng offset → export thành công; `read_document` dùng đúng `file_path`; trang chưa từng đọc) |
+| `test_required_research_workflow.py` | 38 passed (file chưa tạo được thì báo đúng lý do, không phải "thiếu trích dẫn") |
+| Frontend `vitest` (toàn bộ) | **1.198 passed, 0 failed** |
 | `npx tsc -b` | exit 0 |
-| `ruff` | sạch |
+| `ruff` (các file đã sửa) | sạch |
 | **Replay A/B trên transcript thật** | tái hiện **104.887 token** (khớp từng số với run thật) → bản cũ chết, bản mới cứu vãn (88.706 token) |
 
 ---
