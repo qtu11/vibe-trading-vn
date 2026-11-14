@@ -412,6 +412,43 @@ lỗi cũ. Nay chỉ trả `accepted_report` khi server thật sự đã chuẩn
 Cùng loại: các prompt/hint còn hứa hẹn field `accepted_report` không còn tồn
 tại → đã sửa cho khớp với thực tế.
 
+### 3.4c Rà lại quy trình: bản đồ luồng và thời gian từng khâu
+
+Đo trên các run thật (không phải ước lượng):
+
+| Khâu | Thời gian | Ai quyết định | Trạng thái sau sửa |
+|---|---|---|---|
+| 1. Nhận yêu cầu → định tuyến sang review | < 1s | `requires_research_review` | ổn định |
+| 2. Parent gọi `run_swarm`, chờ swarm | 38–51 phút | 4 vai tuần tự, ngân sách 6.240s | ổn định (6/6 run gần nhất 4/4) |
+| 3. Parent đọc receipt của đội | 5–10 phút | ~10 lượt đọc, từng phần 10K ký tự | đã rút 214K → 94K ký tự |
+| 4. Parent tự thu bằng chứng (giá, tin tức) | 5–15 phút | mô hình | ổn định |
+| 5. Dựng payload báo cáo + export | 10–80 phút | schema + cổng bằng chứng | **đây là nút thắt còn lại** |
+| 6. Giao file + câu trả lời cuối | < 1s | cổng trích dẫn | đã sửa: file đã giao thì không fail vì câu văn không lặp trích dẫn |
+| 7. Hiển thị trên UI | realtime SSE | — | đã sửa 8 lỗi hiển thị |
+
+Khâu 5 là nơi mọi lỗi còn lại tụ lại, và mỗi lỗi đều đã được đo:
+
+- **Parser không hiểu markup của model** → URL nguồn bị nhiễm `</｜DSML｜` → cổng
+  bằng chứng không khớp nguồn nào. Đã sửa (chấp nhận cả hai dạng thanh, gỡ
+  markup khỏi tham số).
+- **Cha trích dẫn trang mới đọc 1/5** → cổng chặn, nhưng lỗi không nói đọc
+  tiếp từ đâu → 22 lần export sửa báo cáo thay vì đọc nốt. Đã sửa: lỗi kèm
+  đúng lệnh đọc tiếp (tool + url + offset + số ký tự còn lại), và prompt cha
+  dặn theo `next_offset` tới null.
+- **Vòng sửa xoay mã lỗi** → thoát ngân sách sửa (đếm theo tool+mã lỗi).
+  Đã sửa: ngân sách theo công cụ + tính cả `SOURCE_READ_INCOMPLETE`.
+- **Payload lỗi gửi lại cả báo cáo** → context cha đầy bản sao của chính nó
+  (105 lần microcompact trong 1 run). Đã sửa.
+- **Số trong ô hiển thị bị từ chối** → mỗi lần sửa tốn 1 lượt LLM. Đã sửa:
+  schema nhận số, lỗi kèm số thực có trong từng nguồn, hàng bảng tự điền
+  attribution cấp hàng.
+- **File đã giao vẫn bị báo "thất bại"** vì câu văn cuối không lặp trích dẫn.
+  Đã sửa.
+
+Điểm còn lại không phải lỗi hệ thống: số lần sửa export vẫn do mô hình quyết
+định, nhưng giờ mỗi vòng sửa có đủ thông tin để sửa *đúng* chỗ, và vòng lặp
+bị chặn ở 6 lần thay vì 22.
+
 ---
 
 ## 4. Giao diện: 5 lỗi khiến người dùng hiểu sai
