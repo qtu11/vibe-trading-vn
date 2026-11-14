@@ -128,6 +128,41 @@ def _source_id_for_url(actual_sources: dict[str, Any], url: str) -> str:
     return getattr(source, "source_id", "") if source is not None else ""
 
 
+def _next_read_step(
+    coverage: dict[str, Any],
+    url: str,
+    document: dict[str, Any] | None,
+    source: Any,
+) -> dict[str, Any] | None:
+    """The exact call that finishes reading an incomplete document.
+
+    The gate used to say only "read the remaining chunks". On a live TCB run
+    the parent cited two pages it had read 20% of, and spent 22 export
+    attempts editing the report instead of reading the rest: nothing told it
+    which offset to continue from, nor how much was left.
+    """
+    if not isinstance(coverage, dict):
+        return None
+    total = int(coverage.get("total_chars") or 0)
+    returned = coverage.get("returned_range") or {}
+    end = int(returned.get("end") or 0)
+    remaining = max(0, total - end)
+    if remaining <= 0:
+        return None
+    tool = getattr(source, "tool", "") if source is not None else ""
+    if tool == "read_document" and document and document.get("full_text_path"):
+        return {
+            "tool": "read_document",
+            "arguments": {"path": document.get("full_text_path"), "offset": end},
+            "chars_remaining": remaining,
+        }
+    return {
+        "tool": "read_url",
+        "arguments": {"url": url, "offset": end},
+        "chars_remaining": remaining,
+    }
+
+
 def incomplete_documents(ledger: Any, urls: set[str]) -> list[dict[str, Any]]:
     from src.agent.grounding.sources import canonical_url
     from src.tools.source_documents import current_document_coverage, documents_for_run
@@ -155,7 +190,11 @@ def incomplete_documents(ledger: Any, urls: set[str]) -> list[dict[str, Any]]:
                 gaps.append({"url": url, "coverage": coverage,
                              "source_id": _source_id_for_url(actual_sources, url),
                              "full_text_path": document.get("full_text_path"),
-                             "coverage_id": document.get("coverage_id")})
+                             "coverage_id": document.get("coverage_id"),
+                             "next_step": _next_read_step(
+                                 coverage, url, document,
+                                 actual_sources.get(url_key(url)),
+                             )})
         elif required:
             source = actual_sources.get(url_key(url))
             if source is None or source.tool in {"web_search", "parallel_web_search", "get_stock_news", "get_research_reports", "read_url", "concurrent_scraper", "read_document"}:
@@ -183,5 +222,13 @@ def research_release_error(ledger: Any, *, content: str = "", report: dict | Non
         return {"code": "SOURCE_CITATIONS_REQUIRED", "message": "Cite the actual observed sources supporting the research; a generic completion statement is insufficient."}
     gaps = incomplete_documents(ledger, urls)
     if gaps:
-        return {"code": "SOURCE_READ_INCOMPLETE", "message": "Read the remaining source chunks or omit the incomplete source and its unsupported claims.", "documents": gaps}
+        return {
+            "code": "SOURCE_READ_INCOMPLETE",
+            "message": (
+                "Each listed document was read only in part. Continue it with the "
+                "next_step call given for it (read_url/read_document with that offset) "
+                "until it is whole, or drop that source and its claims from the report."
+            ),
+            "documents": gaps,
+        }
     return None

@@ -1090,7 +1090,18 @@ class AgentLoop(ToolCallLifecycle):
                             {"delta": final_content, "iter": current_iter},
                         )
                         syntax_fallback_emitted = True
+                    missing_formats = missing_report_formats(self._requested_report_formats, self._report_artifacts)
                     release_error = research_release_error(self._grounding, content=final_content)
+                    if (release_error
+                            and release_error.get("code") == "SOURCE_CITATIONS_REQUIRED"
+                            and self._requested_report_formats
+                            and not missing_formats):
+                        # The report was rendered, and the export gate checked
+                        # every figure in it against a collected source. The
+                        # prose summary does not have to repeat those
+                        # citations, and failing the run here would hide a
+                        # delivered file behind "failed".
+                        release_error = None
                     if release_error:
                         if iteration < self.max_iterations and report_delivery_revisions < 2:
                             report_delivery_revisions += 1
@@ -1102,7 +1113,6 @@ class AgentLoop(ToolCallLifecycle):
                             final_content = ""
                             continue
                         raise RuntimeError("research_workflow_incomplete: " + json.dumps(release_error, ensure_ascii=False))
-                    missing_formats = missing_report_formats(self._requested_report_formats, self._report_artifacts)
                     if missing_formats:
                         if iteration < self.max_iterations and report_delivery_revisions < 2:
                             report_delivery_revisions += 1

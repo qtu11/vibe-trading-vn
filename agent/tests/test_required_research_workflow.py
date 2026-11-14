@@ -230,6 +230,133 @@ def test_review_roles_have_enough_wall_clock_for_evidence_review():
     assert timeouts["research_editor"] >= 1200
 
 
+def test_a_delivered_report_satisfies_the_citation_requirement(tmp_path):
+    """The exported report carries the citations; the prose need not repeat them.
+
+    The export gate already checked every figure in the report against a
+    collected source. Failing the run because the summary paragraph did not
+    repeat a source id would hide a delivered file behind "failed" - and the
+    file's own link is a relative path, so no URL appears in the prose either.
+    """
+    from pypdf import PdfWriter
+
+    from src.reporting.tool import ExportResearchReportTool
+    from src.tools.report_artifacts import publish_report_artifact
+
+    path = tmp_path / "research.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(595, 842)
+    writer.write(path)
+    artifact = publish_report_artifact(path)
+
+    class ExportTool(ExportResearchReportTool):
+        """The real export tool, so the delivery receipt is trusted."""
+
+        def execute(self, **kwargs):
+            return json.dumps({"ok": True, "artifacts": [artifact]})
+
+    class ExportingModel:
+        model_name = "offline"
+
+        def __init__(self, order):
+            self.order = order
+            self.calls = 0
+
+        def stream_chat(self, messages, **kwargs):
+            self.calls += 1
+            self.order.append("answer")
+            if self.calls == 1:
+                return SimpleNamespace(
+                    content="",
+                    reasoning_content=None,
+                    has_tool_calls=True,
+                    tool_calls=[SimpleNamespace(id="export-1", name="export_research_report",
+                                                arguments={"report": {}, "formats": ["pdf"]})],
+                )
+            return SimpleNamespace(
+                content="Báo cáo nghiên cứu đã được tạo, xem tệp đính kèm.",
+                reasoning_content=None, has_tool_calls=False, tool_calls=[],
+            )
+
+    order = []
+    registry = ToolRegistry()
+    registry.register(ReviewTool(order))
+    registry.register(ExportTool())
+    loop = AgentLoop(registry=registry, llm=ExportingModel(order), max_iterations=4)
+    loop.memory.run_dir = str(tmp_path / "run")
+    result = loop.run("Nghiên cứu phân tích TCB trên sàn HOSE, xuất file báo cáo dưới dạng pdf")
+
+    assert result["status"] == "success", result.get("reason")
+    assert artifact["download_url"] in result["content"]
+
+
+def test_a_chat_answer_without_citations_still_fails(tmp_path):
+    """Without a delivered report there is nothing to carry the citations."""
+    class SilentModel:
+        model_name = "offline"
+
+        def __init__(self, order):
+            self.order = order
+
+        def stream_chat(self, messages, **kwargs):
+            self.order.append("answer")
+            return SimpleNamespace(
+                content="Nghiên cứu đã hoàn tất.",
+                reasoning_content=None, has_tool_calls=False, tool_calls=[],
+            )
+
+    order = []
+    registry = ToolRegistry()
+    registry.register(ReviewTool(order))
+    loop = AgentLoop(registry=registry, llm=SilentModel(order), max_iterations=4)
+    loop.memory.run_dir = str(tmp_path / "run")
+    result = loop.run("Nghiên cứu phân tích TCB trên sàn HOSE")
+
+    assert result["status"] == "failed"
+    assert "SOURCE_CITATIONS_REQUIRED" in result["reason"]
+
+
+def test_an_incomplete_source_names_the_exact_call_that_finishes_it(tmp_path, monkeypatch):
+    """A half-read page must say how to read the rest.
+
+    The gate used to say only "read the remaining source chunks". On a live TCB
+    run the parent cited two pages it had read a fifth of and spent 22 export
+    attempts editing the report instead of reading the rest: nothing said
+    which offset to continue from, nor how much was left.
+    """
+    from src.agent.grounding import GroundingLedger
+    from src.agent.research_workflow import incomplete_documents
+    from src.tools.source_documents import persist_document, record_source_delivery
+
+    monkeypatch.setenv("VIBE_TRADING_ALLOWED_RUN_ROOTS", str(tmp_path))
+    ledger = GroundingLedger(run_dir=tmp_path / "run", user_message="Research TCB")
+    text = "Doanh thu 45.200 tỷ đồng. " * 400
+    document = persist_document(
+        source="https://issuer.example/filing", content_type="text/plain",
+        content_bytes=text.encode(), full_text=text,
+        coverage={"extraction_complete": True}, run_dir=ledger.run_dir,
+    )
+    # Only the first fifth was delivered.
+    delivered = len(text) // 5
+    record_source_delivery(document, offset=0, returned_chars=delivered)
+    ledger.ingest_tool_result(
+        tool_name="read_url", arguments={"url": "https://issuer.example/filing"},
+        result=json.dumps({"status": "ok", "url": "https://issuer.example/filing",
+                           "content": text[:delivered]}),
+        call_id="partial-reader", success=True,
+    )
+
+    gaps = incomplete_documents(ledger, {"https://issuer.example/filing"})
+
+    assert gaps, "a partially read page must be reported"
+    step = gaps[0]["next_step"]
+    assert step is not None
+    assert step["tool"] == "read_url"
+    assert step["arguments"]["url"] == "https://issuer.example/filing"
+    assert step["arguments"]["offset"] == delivered
+    assert step["chars_remaining"] == len(text) - delivered
+
+
 def test_review_wait_windows_cover_all_role_budgets():
     """The parent must not abandon a review the runtime still considers live.
 
