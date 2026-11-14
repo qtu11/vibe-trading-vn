@@ -379,6 +379,39 @@ Sau các sửa, swarm **ổn định**: 4/4 ở các lượt 3, 4, 5, 7, 8, 9; v
 `research_editor` (chết ở lượt 6) nén **3 lần** thay vì 14; không còn lượt cứu
 vãn nào phải kích hoạt.
 
+### 3.4b Ba lỗi cuối, tìm thấy từ payload lỗi thật của lượt chạy thứ 9
+
+Lượt chạy thứ 9 (104 công cụ, 11 lỗi, 83 phút) hỏng vì một URL không khớp
+nguồn nào:
+
+```
+"url": "https://techcombank.com/content/dam/techcombank/public-site/documents/
+        eng-3q26-press-release.pdf</｜DSML｜"
+```
+
+Ba lỗi đứng sau đó, đều tái hiện được từ dữ liệu đã ghi:
+
+**1. Parser tool-call chỉ hiểu thanh 2 (`｜｜`), model dùng thanh 1 (`｜`).**
+`_DSML_BAR` chỉ chấp nhận `\|\|` và `｜｜`. Khi model viết thẻ một thanh:
+lệnh gọi công cụ **không được nhận diện**, và thẻ đóng còn sót lọt vào
+**giá trị tham số** → URL của nguồn bị nhiễn markup → cổng bằng chứng không
+tìm thấy nguồn nào khớp → vòng sửa lặp. Nay chấp nhận cả hai dạng, và mọi
+thẻ tool-call còn sót trong tham số đều bị gỡ (markup không bao giờ là dữ liệu).
+
+**2. Vòng lặp sửa xoay mã lỗi nên thoát khỏi ngân sách sửa.**
+Ngân sách đếm theo (công cụ, mã lỗi), và `SOURCE_READ_INCOMPLETE` — mã lỗi
+hay gặp nhất — **không được tính** vào ngân sách nào cả. Lượt chạy thứ 9 gọi
+export 6 lần với 3 mã lỗi khác nhau, không mã nào chạm ngưỡng → lặp tới trần
+lượt. Nay sửa cũng có **ngân sách theo công cụ** (6 lần) và mã
+`SOURCE_READ_INCOMPLETE` đã vào danh sách lỗi sửa được.
+
+**3. Payload lỗi gửi lại nguyên bản báo cáo cha vừa gửi** (20–40K ký tự mỗi
+lần) → context cha đầy bằng bản sao của chính nó → mất trạng thái, lặp lại
+lỗi cũ. Nay chỉ trả `accepted_report` khi server thật sự đã chuẩn hoá.
+
+Cùng loại: các prompt/hint còn hứa hẹn field `accepted_report` không còn tồn
+tại → đã sửa cho khớp với thực tế.
+
 ---
 
 ## 4. Giao diện: 5 lỗi khiến người dùng hiểu sai
