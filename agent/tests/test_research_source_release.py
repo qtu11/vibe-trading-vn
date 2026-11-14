@@ -292,6 +292,8 @@ def test_skipped_range_is_reported_as_the_first_offset_still_owed(ledger):
     assert gap["next_step"] is not None
     assert gap["next_step"]["arguments"]["offset"] == 4000
     assert gap["next_step"]["chars_remaining"] == 2000
+    # The step asks for the whole remainder, not a slice of it.
+    assert gap["next_step"]["arguments"]["max_chars"] == 2000
     assert gap["reading_will_not_help"] is False
 
 

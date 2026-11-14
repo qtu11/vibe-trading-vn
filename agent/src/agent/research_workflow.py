@@ -166,6 +166,9 @@ def _next_read_step(
     if remaining <= 0:
         return None
     tool = getattr(source, "tool", "") if source is not None else ""
+    # Ask for the whole remainder: the live run read in 1,500-character
+    # slices because nothing said how much was left.
+    want = max(1, min(remaining, 50_000))
     if tool == "read_document" or url.startswith("doc://"):
         # The argument is ``file_path``, and it must be the document the model
         # already opened - not the extracted text under the run directory.
@@ -177,12 +180,12 @@ def _next_read_step(
         if file_path:
             return {
                 "tool": "read_document",
-                "arguments": {"file_path": file_path, "offset": offset},
+                "arguments": {"file_path": file_path, "offset": offset, "max_chars": want},
                 "chars_remaining": remaining,
             }
     return {
         "tool": "read_url",
-        "arguments": {"url": url, "offset": offset},
+        "arguments": {"url": url, "offset": offset, "max_chars": want},
         "chars_remaining": remaining,
     }
 
